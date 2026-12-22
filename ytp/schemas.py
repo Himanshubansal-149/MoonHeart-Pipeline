@@ -259,3 +259,48 @@ class ScriptOutput(AgentEnvelope):
         if not any(c for s in self.scenes for c in s.claims):
             raise ValueError("no claims listed; every factual statement must appear as a claim")
         return self
+
+
+# ------------------------------------------------------------------ fact-check
+Verdict = Literal["supported", "unsupported", "outdated", "misleading", "unverifiable"]
+
+
+class ClaimVerdict(Strict):
+    ref: str = Field(pattern=r"^s\d{2}\.c\d{2}$|^misconception$|^s\d{2}\.n\d{2}$",
+                     description="claim reference exactly as given in the input (e.g. s03.c02)")
+    verdict: Verdict
+    evidence: str = Field(min_length=5, max_length=800,
+                          description="what the source actually says (short paraphrase or quote), or why not")
+    source_checked: HttpUrl | None = None
+    fix: str = Field(default="", max_length=600, description="required change when the verdict is not supported")
+
+    @model_validator(mode="after")
+    def _fix_when_not_supported(self):
+        if self.verdict != "supported" and len(self.fix.strip()) < 5:
+            raise ValueError(f"{self.ref}: a '{self.verdict}' verdict needs a concrete fix")
+        return self
+
+
+class RequiredEdit(Strict):
+    scene_id: str = Field(pattern=r"^s\d{2}$")
+    problem: str = Field(min_length=5, max_length=600)
+    fix: str = Field(min_length=5, max_length=600)
+
+
+class FactcheckOutput(AgentEnvelope):
+    verdicts: list[ClaimVerdict] = Field(min_length=1)
+    required_edits: list[RequiredEdit] = Field(default_factory=list)
+    viewer_actions: list[str] = Field(default_factory=list, description="experiments/commands suggested to "
+                                      "viewers; never run them, list them for the owner to try first")
+    overall: Literal["pass", "fail"]
+    summary: str = Field(min_length=10, max_length=1500)
+
+
+class FactcheckReport(FactcheckOutput):
+    """What lands in factcheck.json: the model's verdicts plus code-side evidence."""
+    loop: int = 1
+    url_status: dict[str, str] = Field(default_factory=dict)
+    unsourced_numbers: list[str] = Field(default_factory=list)
+    near_duplicate_of: str | None = None
+    similarity: float = 0.0
+    decided_by_code: list[str] = Field(default_factory=list)

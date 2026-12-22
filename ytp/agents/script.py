@@ -32,7 +32,17 @@ class ScriptAgent(LLMAgent):
         return b
 
     def task(self, job: Job, ctx: Ctx) -> str:
+        rewrite = None
+        if job.data.get("factcheck_edits"):
+            d = ctx.settings.jobs_dir / job.id
+            drafts = sorted(d.glob("script-round*.json"))
+            rewrite = {
+                "why": "the fact-checker rejected your last draft; fix every required edit, keep what was fine",
+                "required_edits": job.data["factcheck_edits"],
+                "previous_draft": json.loads(drafts[-1].read_text(encoding="utf-8")) if drafts else None,
+            }
         return json.dumps({
+            "rewrite_request": rewrite,
             "chosen_topic": job.data["chosen_topic"],
             "owner_personal_observation": job.data["owner_observation"],
             "past_titles": past_titles(ctx.db, ctx.settings, exclude_job=job.id),

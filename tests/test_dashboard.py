@@ -156,7 +156,8 @@ def test_home_speaks_plainly(server):
     assert status == 200 and h["needs_you"][0]["next"] == "Waiting for you: pick one of the 10 topics"
     names = [a["name"] for a in h["agents"]]
     assert names[:3] == ["Market scanner", "Researcher", "Writer"]
-    assert next(a for a in h["agents"] if a["name"] == "Fact-checker")["status"] == "planned"
+    assert next(a for a in h["agents"] if a["name"] == "Fact-checker")["status"] == "off"   # phase 1
+    assert next(a for a in h["agents"] if a["name"] == "Narrator")["status"] == "planned"
     assert h["market"] is None
 
 

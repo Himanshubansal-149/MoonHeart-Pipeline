@@ -52,6 +52,11 @@ def built_agents() -> set[str]:
     return {cls.name for classes in PHASE_AGENTS.values() for cls in classes}
 
 
+def active_agents(s: Settings) -> set[str]:
+    from ..agents import agents_for_phase
+    return {a.name for a in agents_for_phase(s.phase).values()}
+
+
 def _project_title(job: dict, d: dict) -> str:
     if d.get("chosen_title"):
         return d["chosen_title"]
@@ -73,6 +78,8 @@ def _waiting(state: str, d: dict, s: Settings, reason: str | None) -> tuple[str,
     if state == "measured":
         return "Finished — results feed the next videos", False
     agent = AGENT_FOR_STATE.get(state)
+    if agent and agent in built and agent not in active_agents(s):
+        return f"Next: {FRIENDLY[agent][0]} (built; switches on in phase {PHASE_OF[agent]})", False
     if agent and agent not in built:
         return f"Next: {FRIENDLY[agent][0]} (being built — phase {PHASE_OF[agent]})", False
     if agent:
@@ -184,7 +191,7 @@ def conversation(db: DB, job_id: str | None = None, limit: int = 300) -> list[di
 
 
 def agents(s: Settings, db: DB) -> list[dict]:
-    built = built_agents()
+    built, active = built_agents(), active_agents(s)
     titles = {r["id"]: _project_title(r, _data(r)) for r in _rows(db, "SELECT * FROM jobs")}
     out = []
     for role in comms.TEAM:
@@ -193,6 +200,8 @@ def agents(s: Settings, db: DB) -> list[dict]:
         last = runs[0] if runs else None
         if role.name not in built:
             status, line = "planned", f"Being built (phase {PHASE_OF[role.name]})"
+        elif role.name not in active:
+            status, line = "off", f"Built and tested; switches on in phase {PHASE_OF[role.name]}"
         elif last and last["status"] == "running" and not last["ended_at"]:
             status, line = "working", f"Working on “{titles.get(last['job_id'], 'a video')}”"
         elif last and last["status"] == "ok":

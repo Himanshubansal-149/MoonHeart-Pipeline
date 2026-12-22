@@ -129,7 +129,8 @@ function ago(v) {
 const when = v => v ? new Date(v).toLocaleString([], {dateStyle: "medium", timeStyle: "short"}) : "–";
 const hours = m => m == null ? "–" : num(m / 60) + " h";
 const statusPill = st => ({working: '<span class="pill work">working</span>', idle: '<span class="pill good">ready</span>',
-  problem: '<span class="pill bad">problem</span>', planned: '<span class="pill">being built</span>'}[st] || "");
+  problem: '<span class="pill bad">problem</span>', planned: '<span class="pill">being built</span>',
+  off: '<span class="pill warn">built, not on yet</span>'}[st] || "");
 
 async function api(path, opts) {
   const r = await fetch("/api/" + path, opts);
