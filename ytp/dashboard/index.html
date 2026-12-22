@@ -53,6 +53,8 @@
   .note { background: #17183a; border: 1px solid #3b3d8a; border-radius: 10px; padding: 10px 14px; margin: 10px 0; }
   .err { background: #2a1020; border: 1px solid #6e2a3a; border-radius: 10px; padding: 10px 14px; margin: 10px 0; }
   .you { border-color: #8a6d1f; background: #1d1a10; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 12px; }
+  @media (max-width: 800px) { .grid2 { grid-template-columns: 1fr; } }
   details { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; margin: 8px 0; background: var(--panel); }
   details summary { cursor: pointer; }
   pre { background: #050817; border: 1px solid var(--line); border-radius: 10px; padding: 12px; overflow: auto; max-height: 460px;
@@ -508,10 +510,54 @@ async function viewShorts(v) {
       <button class="btn small" id="b-pick" ${d.busy.picker ? "disabled" : ""}>${d.busy.picker ? "Picking…" : "Pick top 10 again"}</button></div>
     <div class="small muted" style="margin-top:4px">The Scout runs in the cloud every 3 hours. The Picker ranks every trending Short by its real numbers, then chooses the 10 we can remake best with animation only.</div></div>
   ${pk ? `<h2>Best one to remake</h2>${card(pk.best, true)}<div class="note small">${esc(pk.best_reason)}</div>
+    ${breakdownBlock(d.breakdown, pk.best, d.busy.breakdown)}
     <h2>Top 10 trending Shorts <span class="muted">· picked ${ago(pk.at)} from ${pk.considered} trending Shorts</span></h2>
     ${pk.top10.map(t => card(t, false)).join("")}` : `<div class="note">No picks yet. Click <b>Pick top 10 again</b>.</div>`}`;
   $("#b-scout").onclick = e => doAct(e.target, "scout/run", null, "Starting…");
   $("#b-pick").onclick = e => doAct(e.target, "picker/run", null, "Starting…");
+  const bb = $("#b-break");
+  if (bb) bb.onclick = e => doAct(e.target, "breakdown/run", null, "Starting…");
+}
+
+function breakdownBlock(b, best, busy) {
+  const btn = (label) => `<button class="btn small" id="b-break" ${busy ? "disabled" : ""}>${busy ? "Breaking it down…" : label}</button>`;
+  if (!b || b.video.id !== best.id)
+    return `<div class="card"><div class="row"><b>Breakdown</b><span class="small muted">not done yet for this Short</span>
+      <div class="spacer"></div>${btn("Break it down now")}</div></div>`;
+  const sc = b.scores, r = b.remake;
+  const bar = (k, v) => `<span class="pill plain">${k} ${v}/10</span>`;
+  const conf = c => `<span class="small muted">(${esc(c)} confidence)</span>`;
+  return `<h2>Breakdown <span class="muted">· ${ago(b.at)}</span></h2>
+  <div class="card"><div class="row" style="gap:10px;align-items:flex-start">
+      ${b.frames.map(f => `<figure style="margin:0;text-align:center"><img src="${esc(f.url)}" alt="" style="height:170px;border-radius:6px"><figcaption class="small muted">frame ${f.n}<br>${esc(f.label.replace(" (time unknown)", ""))}</figcaption></figure>`).join("")}
+      <div style="flex:1;min-width:260px"><p>${esc(b.summary)}</p><p><span class="muted">Format:</span> ${esc(b.format)}</p>
+        <div class="row small">${bar("hook", sc.hook)}${bar("visuals", sc.visuals)}${bar("script", sc.script)}${bar("sound", sc.sound)}${bar("packaging", sc.packaging)}</div>
+        <div class="spacer"></div><div style="margin-top:8px">${btn("Break it down again")}</div></div></div></div>
+  <h3>Segment by segment</h3>
+  ${b.segments.map(s => `<div class="card" style="margin-bottom:8px">
+    <div class="row"><b>${s.start_s}–${s.end_s} s · ${esc(s.beat)}</b><span class="pill plain">quality ${s.quality}/10</span>${conf(s.confidence)}
+      <span class="small muted">evidence: ${s.evidence.map(esc).join(", ")}</span></div>
+    <p>${esc(s.what_happens)}</p>
+    ${s.on_screen_text ? `<p><span class="muted">On screen:</span> “${esc(s.on_screen_text)}”</p>` : ""}
+    <p class="small"><span class="muted">Narration:</span> ${esc(s.narration)} · <span class="muted">Sound:</span> ${esc(s.music_and_sound)}</p>
+    <p class="small"><span class="muted">Visual:</span> ${esc(s.visual)}</p>
+    <p class="small">✅ ${esc(s.what_works)}<br>⚠️ ${esc(s.weakness)}<br>✨ <b>Ours:</b> ${esc(s.our_improvement)}</p></div>`).join("")}
+  <div class="grid2">
+    <div class="card"><h3>Speech</h3><p>${esc(b.speech.voice)} ${conf(b.speech.confidence)}</p><p class="small"><span class="muted">How the lines are written:</span> ${esc(b.speech.style_of_lines)}</p></div>
+    <div class="card"><h3>Music</h3><p>${esc(b.music.style)} ${conf(b.music.confidence)}</p><p class="small">${b.music.reuse === "yes_licence_shown" ? `Free to reuse: “${esc(b.music.licence_quote)}”` : "Not reusable: we use our own royalty-free music."}</p></div>
+  </div>
+  ${b.claims.length ? `<div class="card"><h3>Claims it makes</h3>${b.claims.map(c => `<div class="small">${c.verdict === "true" ? "✅" : c.verdict === "unsure" ? "❔" : "❌"} ${esc(c.claim)} <span class="muted">→ ${esc(c.verdict)}${c.note ? ": " + esc(c.note) : ""}</span></div>`).join("")}</div>` : ""}
+  <div class="grid2">
+    <div class="card"><h3>Why it went viral</h3><ul>${b.why_it_went_viral.map(x => `<li>${esc(x)}</li>`).join("")}</ul>
+      <h3>Like your reference Shorts</h3><ul>${b.shared_with_references.map(x => `<li>${esc(x)}</li>`).join("")}</ul></div>
+    <div class="card"><h3>Weak spots</h3><ul>${b.weaknesses.map(x => `<li>${esc(x)}</li>`).join("")}</ul>
+      <h3>What we could not see or hear</h3><ul class="small muted">${b.unknowns.map(x => `<li>${esc(x)}</li>`).join("")}</ul></div>
+  </div>
+  <div class="card you"><h3>Our version</h3><p>${esc(r.angle)}</p>
+    <p class="small"><span class="muted">Length:</span> ${r.target_seconds} s · <span class="muted">Look:</span> ${esc(r.visual_style)}</p>
+    <div class="grid2"><div><b class="small">Keep</b><ul class="small">${r.keep.map(x => `<li>${esc(x)}</li>`).join("")}</ul></div>
+      <div><b class="small">Change</b><ul class="small">${r.change.map(x => `<li>${esc(x)}</li>`).join("")}</ul></div></div>
+    <b class="small">Title ideas</b><ul>${r.title_ideas.map(x => `<li>${esc(x)}</li>`).join("")}</ul></div>`;
 }
 
 /* ---------------- Videos ---------------- */

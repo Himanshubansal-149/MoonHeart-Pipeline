@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import re
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl, field_validator, model_validator
 
@@ -416,3 +416,81 @@ class PickerOutput(AgentEnvelope):
     top10: list[PickedVideo] = Field(min_length=10, max_length=10)
     best_id: str = Field(pattern=r"^[\w-]{11}$")
     best_reason: str = Field(min_length=20, max_length=500)
+
+
+# ------------------------------------------------------------------ team: breakdown
+Evidence = Annotated[str, Field(pattern=r"^(frame [1-9]|title|description|tags|numbers|comparison|inferred)$")]
+Confidence = Literal["high", "medium", "low"]
+
+
+class Segment(Strict):
+    start_s: float = Field(ge=0)
+    end_s: float = Field(gt=0)
+    beat: Literal["hook", "setup", "build", "turn", "payoff", "loop", "outro"]
+    what_happens: str = Field(min_length=10, max_length=300)
+    on_screen_text: str = Field(default="", max_length=200, description="exact text read from a frame, else empty")
+    narration: str = Field(max_length=300, description="what is said; mark guesses with 'likely:'")
+    music_and_sound: str = Field(max_length=200)
+    visual: str = Field(min_length=10, max_length=300, description="look, motion, framing, colours")
+    evidence: list[Evidence] = Field(min_length=1, max_length=6)
+    confidence: Confidence
+    quality: int = Field(ge=1, le=10)
+    what_works: str = Field(min_length=5, max_length=250)
+    weakness: str = Field(min_length=3, max_length=250)
+    our_improvement: str = Field(min_length=10, max_length=300, description="animation only, in our own words")
+
+
+class Claim(Strict):
+    claim: str = Field(min_length=5, max_length=200)
+    seen_in: Evidence
+    verdict: Literal["true", "false", "misleading", "unsure"]
+    note: str = Field(default="", max_length=250)
+
+
+class Scores(Strict):
+    hook: int = Field(ge=1, le=10)
+    visuals: int = Field(ge=1, le=10)
+    script: int = Field(ge=1, le=10)
+    sound: int = Field(ge=1, le=10)
+    packaging: int = Field(ge=1, le=10)
+
+
+class Speech(Strict):
+    voice: str = Field(max_length=200, description="voice type, pace and emotion; say 'unknown' if not evident")
+    style_of_lines: str = Field(min_length=10, max_length=300, description="how sentences are written: length, tense, person")
+    evidence: list[Evidence] = Field(min_length=1, max_length=4)
+    confidence: Confidence
+
+
+class Music(Strict):
+    style: str = Field(max_length=200, description="genre, tempo and energy curve; 'unknown' if not evident")
+    credited_track: str = Field(default="", max_length=200, description="only if named in the description")
+    licence_quote: str = Field(default="", max_length=200, description="exact words from the description that grant reuse")
+    reuse: Literal["yes_licence_shown", "no"]
+    evidence: list[Evidence] = Field(min_length=1, max_length=4)
+    confidence: Confidence
+
+
+class RemakeAdvice(Strict):
+    angle: str = Field(min_length=20, max_length=400, description="our better or equal version, in our own words")
+    keep: list[str] = Field(min_length=2, max_length=6, description="formats and devices worth keeping")
+    change: list[str] = Field(min_length=2, max_length=6, description="what we do better")
+    title_ideas: list[str] = Field(min_length=3, max_length=5)
+    target_seconds: int = Field(ge=8, le=60)
+    visual_style: str = Field(min_length=20, max_length=300, description="animated or generated only, never real photos")
+
+
+class BreakdownOutput(AgentEnvelope):
+    video_id: str = Field(pattern=r"^[\w-]{11}$")
+    summary: str = Field(min_length=30, max_length=500)
+    format: str = Field(min_length=10, max_length=300, description="e.g. 'list of 5 what-if scenes, one per beat'")
+    segments: list[Segment] = Field(min_length=3, max_length=12)
+    scores: Scores
+    speech: Speech
+    music: Music
+    claims: list[Claim] = Field(default_factory=list, max_length=12)
+    why_it_went_viral: list[str] = Field(min_length=2, max_length=6)
+    shared_with_references: list[str] = Field(min_length=1, max_length=6)
+    weaknesses: list[str] = Field(min_length=1, max_length=6)
+    remake: RemakeAdvice
+    unknowns: list[str] = Field(min_length=1, max_length=6, description="what we could not see or hear")

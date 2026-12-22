@@ -156,3 +156,102 @@ def test_dashboard_shows_top_shorts(scouted):
     assert d["shorts"] >= 30 and d["picks"] is None and d["channels_watched"] >= 1
     with pytest.raises(ValueError):
         views.team_run(settings, "rm -rf")
+
+
+# ---------------------------------------------------------------- breakdown
+JPEG = b"\xff\xd8\xff\xe0" + b"0" * 100
+
+
+def seg(a, b, beat, **kw):
+    return {"start_s": a, "end_s": b, "beat": beat, "what_happens": "Earth loses its oceans one by one",
+            "on_screen_text": "", "narration": "likely: what if Earth lost its water?",
+            "music_and_sound": "likely: slow dramatic phonk", "visual": "3D animated globe on black, bold captions",
+            "evidence": ["frame 2"], "confidence": "medium", "quality": 8, "what_works": "instant curiosity",
+            "weakness": "no payoff", "our_improvement": "animated globe drains in real time with a counter", **kw}
+
+
+def breakdown_answer(vid, **over):
+    a = {"video_id": vid, "summary": "A list of what-if scenes showing Earth without water, trees and the Moon.",
+         "format": "list of 4 what-if scenes, one per beat",
+         "segments": [seg(0, 3, "hook", on_screen_text="EARTH : Without Water", evidence=["frame 1"]),
+                      seg(3, 15, "build"), seg(15, 30, "payoff")],
+         "scores": {"hook": 9, "visuals": 7, "script": 6, "sound": 5, "packaging": 8},
+         "speech": {"voice": "unknown; likely no voice, captions only", "style_of_lines": "two-word labels per scene",
+                    "evidence": ["inferred"], "confidence": "low"},
+         "music": {"style": "likely slowed phonk", "reuse": "no", "evidence": ["inferred"], "confidence": "low"},
+         "claims": [{"claim": "Earth without water looks like the Moon", "seen_in": "frame 1", "verdict": "misleading"}],
+         "why_it_went_viral": ["10x views per subscriber", "one-glance what-if hook"],
+         "shared_with_references": ["black background, single bold caption"],
+         "weaknesses": ["no narration arc"],
+         "remake": {"angle": "Same what-if list, but each step has a true consequence and a twist ending",
+                    "keep": ["what-if list", "one object centred"], "change": ["true consequences", "a loop ending"],
+                    "title_ideas": ["Earth Without The Moon 🌙", "If Earth Lost Gravity 🌍", "No Sun For 1 Day ☀️"],
+                    "target_seconds": 25, "visual_style": "3D animated planets, glowing captions, dark starfield"},
+         "unknowns": ["the spoken words", "the music"], "messages": [], "self_check": []}
+    a.update(over)
+    return a
+
+
+@pytest.fixture
+def picked(scouted, db, monkeypatch):
+    settings, _ = scouted
+    ranked = [r["id"] for r in picker.rank(settings.intel_dir, NOW)]
+    picker.PickerAgent().pick(Ctx(settings, db, FakeRunner([picks(ranked[:10])])), now=NOW)
+    from ytp.team import breakdown
+    fetched = []
+    monkeypatch.setattr(breakdown, "_get", lambda url, timeout=15: fetched.append(url) or JPEG)
+    return settings, ranked[0], fetched
+
+
+def test_breakdown_checks_and_saves(picked, db):
+    from ytp.team import breakdown
+    settings, best, fetched = picked
+    bad = breakdown_answer(best, segments=[seg(0, 3, "build", on_screen_text="hi", evidence=["inferred"]),
+                                           seg(5, 12, "payoff", evidence=["frame 7"], confidence="high"),
+                                           seg(12, 18, "loop")],
+                           music={"style": "phonk", "reuse": "yes_licence_shown", "licence_quote": "free to use",
+                                  "credited_track": "Some Song", "evidence": ["inferred"], "confidence": "high"},
+                           remake={**breakdown_answer(best)["remake"],
+                                   "visual_style": "real NASA photos and stock footage of the Earth"})
+    r = FakeRunner([bad, breakdown_answer(best)])
+    out = breakdown.BreakdownAgent().run_on(Ctx(settings, db, r), now=NOW)
+    fix = r.calls[1]["prompt"]
+    for words in ("first segment must be the hook", "no gap", "cover the whole Short", "only 4 frames",
+                  "needs evidence you saw", "read from a frame", "exact licence words", "named in the description",
+                  "animated or generated only"):
+        assert words in fix, words
+    assert r.calls[0]["tools"] == [] and len(r.calls[0]["images"]) == 4          # frames go in the prompt, no tools
+    assert "frame 1: the cover image" in r.calls[0]["prompt"]
+    assert all(u.startswith("https://i.ytimg.com/vi/" + best) for u in fetched)
+    d = settings.root / "data" / "breakdowns" / best
+    assert out["video"]["id"] == best and (d / "report.md").exists()
+    assert "EARTH : Without Water" in (d / "report.md").read_text(encoding="utf-8")
+    assert breakdown.latest(settings.root)["video"]["id"] == best
+    # done once; a second run reuses it without asking Claude again
+    again = FakeRunner([])
+    assert breakdown.BreakdownAgent().run_on(Ctx(settings, db, again), now=NOW)["at"] == out["at"]
+    assert again.calls == []
+
+
+def test_breakdown_needs_picks_and_frames(settings, db, monkeypatch):
+    from ytp.agents.base import AgentFailed
+    from ytp.team import breakdown
+    with pytest.raises(AgentFailed, match="Picker has not chosen"):
+        breakdown.BreakdownAgent().run_on(Ctx(settings, db, FakeRunner([])))
+    with pytest.raises(ValueError):
+        breakdown.fetch_frames("../../etc", settings.root)
+
+
+def test_images_travel_inside_the_prompt(tmp_path):
+    from ytp import llm
+    (tmp_path / "a.jpg").write_bytes(JPEG)
+    msg = json.loads(llm.image_message("look", [tmp_path / "a.jpg"]))
+    assert msg["message"]["content"][0]["source"]["media_type"] == "image/jpeg"
+    assert msg["message"]["content"][-1] == {"type": "text", "text": "look"}
+    (tmp_path / "b.jpg").write_bytes(b"not an image")
+    with pytest.raises(llm.LLMError):
+        llm.image_message("look", [tmp_path / "b.jpg"])
+    r = llm.ClaudeRunner("claude")
+    r._help = "--print --output-format --input-format --allowedTools --tools --disallowedTools"
+    cmd = r.build_cmd([], 4, None, images=True)
+    assert "stream-json" in cmd and "--verbose" in cmd and cmd[cmd.index("--tools") + 1] == ""

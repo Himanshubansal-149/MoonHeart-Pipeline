@@ -17,6 +17,7 @@ from ..youtube.sync import load_snapshot
 FRIENDLY = {
     "scout": ("Scout", "Collects trending space Shorts and videos every 3 hours"),
     "picker": ("Picker", "Chooses the top 10 trending Shorts and the best one to remake"),
+    "breakdown": ("Breakdown", "Takes the best Short apart, segment by segment"),
     "research": ("Researcher", "Finds the 10 best topics using real demand data"),
     "script": ("Writer", "Writes the English script for the topic you pick"),
     "factcheck": ("Fact-checker", "Checks every claim, number and source on its own"),
@@ -28,7 +29,7 @@ FRIENDLY = {
     "publisher": ("Publisher", "Uploads the video privately once you approve it"),
     "analytics": ("Analyst", "Measures each video at 2, 7 and 28 days and teaches the team"),
 }
-PHASE_OF = {"scout": 1, "picker": 1, "research": 1, "script": 1, "factcheck": 2, "localise": 2, "voice": 2, "visuals": 2, "editor": 2,
+PHASE_OF = {"scout": 1, "picker": 1, "breakdown": 1, "research": 1, "script": 1, "factcheck": 2, "localise": 2, "voice": 2, "visuals": 2, "editor": 2,
             "qa": 3, "publisher": 3, "analytics": 4}
 STAGES = [("topic", "Finding topics"), ("researched", "Topic chosen"), ("scripted", "Script written"),
           ("checked", "Facts checked"), ("rendered", "Video made"), ("qa_passed", "Quality passed"),
@@ -52,13 +53,13 @@ def _data(row) -> dict:
 
 def built_agents() -> set[str]:
     from ..agents import PHASE_AGENTS
-    return {"scout", "picker"} | {n for classes in PHASE_AGENTS.values() for cls in classes
+    return {"scout", "picker", "breakdown"} | {n for classes in PHASE_AGENTS.values() for cls in classes
                                   for n in (*getattr(cls, "members", ()), cls.name)}
 
 
 def active_agents(s: Settings) -> set[str]:
     from ..agents import agents_for_phase
-    return {"scout", "picker"} | {n for a in agents_for_phase(s.phase).values()
+    return {"scout", "picker", "breakdown"} | {n for a in agents_for_phase(s.phase).values()
                                   for n in (*getattr(a, "members", ()), a.name)}
 
 
@@ -547,7 +548,7 @@ _team_procs: dict = {}
 
 
 def shorts(s: Settings) -> dict:
-    from ..team import picker, scout
+    from ..team import breakdown, picker, scout
     st = istore.read_json(s.intel_dir / "scout" / "status.json")
     cat = scout.load(s.intel_dir)
     items = cat.get("items", {})
@@ -556,11 +557,12 @@ def shorts(s: Settings) -> dict:
             "channels_watched": sum(1 for c in cat.get("channels", {}).values() if c.get("watch")),
             "channels_seen": len(cat.get("channels", {})),
             "picks": picker.latest(s.root),
+            "breakdown": breakdown.latest(s.root),
             "busy": {k: p.poll() is None for k, p in _team_procs.items()}}
 
 
 def team_run(s: Settings, which: str) -> str:
-    if which not in ("scout", "picker"):
+    if which not in ("scout", "picker", "breakdown"):
         raise ValueError("unknown agent")
     p = _team_procs.get(which)
     if p is not None and p.poll() is None:
@@ -569,4 +571,5 @@ def team_run(s: Settings, which: str) -> str:
     flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
     _team_procs[which] = subprocess.Popen([sys.executable, "-m", "ytp", which], cwd=s.root, stdout=log, stderr=log,
                                           stdin=subprocess.DEVNULL, creationflags=flags)
-    return {"scout": "Scout started: about a minute", "picker": "Picker started: about 2 minutes"}[which]
+    return {"scout": "Scout started: about a minute", "picker": "Picker started: about 2 minutes",
+            "breakdown": "Breakdown started: about 3 minutes"}[which]

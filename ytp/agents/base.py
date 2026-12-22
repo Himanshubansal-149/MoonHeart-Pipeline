@@ -155,12 +155,15 @@ class LLMAgent:
         return self._finish(job, out, ctx, attempts=attempts)
 
     def ask(self, ctx: Ctx, prompt: str, schema: type[BaseModel], check, resume: str | None = None,
-            tools: list[str] | None = None, max_turns: int | None = None) -> tuple[Any, str | None, int]:
+            tools: list[str] | None = None, max_turns: int | None = None,
+            images: list[Path] | None = None) -> tuple[Any, str | None, int]:
         """One validated LLM step with up to MAX_REPAIRS repairs in the same session.
+        `images` are shown to the model inside the first prompt (no file tool needed).
         Returns (validated output, session id, attempts)."""
         tools = self.tools if tools is None else tools
         max_turns = max_turns or self.max_turns
-        res = ctx.llm.run(prompt, tools=tools, max_turns=max_turns, resume=resume)
+        pics = {"images": images} if images else {}
+        res = ctx.llm.run(prompt, tools=tools, max_turns=max_turns, resume=resume, **pics)
         sent, sent_kind, sent_resume = prompt, schema.__name__, resume
         last_err: Exception | None = None
         for attempt in range(MAX_REPAIRS + 1):
@@ -180,7 +183,7 @@ class LLMAgent:
                     res = ctx.llm.run(repair, tools=tools, max_turns=max_turns, resume=res.session_id)
                 else:
                     sent, sent_kind, sent_resume = prompt + "\n\n" + repair, "repair", None
-                    res = ctx.llm.run(sent, tools=tools, max_turns=max_turns)
+                    res = ctx.llm.run(sent, tools=tools, max_turns=max_turns, **pics)
         raise AgentFailed(f"{self.name}: output invalid after {MAX_REPAIRS} repairs:\n{format_errors(last_err)}")
 
     def _finish(self, job: Job, out: BaseModel, ctx: Ctx, attempts: int) -> Job:

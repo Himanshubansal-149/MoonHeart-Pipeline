@@ -49,8 +49,8 @@ class FakeRunner:
         self.answers = list(answers)
         self.calls = []
 
-    def run(self, prompt, *, tools, max_turns, resume=None):
-        self.calls.append({"prompt": prompt, "tools": tools, "resume": resume})
+    def run(self, prompt, *, tools, max_turns, resume=None, images=None):
+        self.calls.append({"prompt": prompt, "tools": tools, "resume": resume, "images": images})
         a = self.answers.pop(0)
         if isinstance(a, Exception):
             raise a

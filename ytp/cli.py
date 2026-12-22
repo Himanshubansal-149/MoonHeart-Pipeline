@@ -350,6 +350,19 @@ def cmd_picker(a):
     print(f"\nbest to remake: {r['best']['title']}\n  {r['best_reason']}")
 
 
+def cmd_breakdown(a):
+    from .agents.base import Ctx
+    from .team.breakdown import BreakdownAgent, breakdowns_dir
+    s, db = _ctx()
+    b = BreakdownAgent().run_on(Ctx(s, db, _runner(s)), video_id=a.id, force=a.again)
+    v, sc = b["video"], b["scores"]
+    print(f"breakdown of: {v['title']}  ({v['url']})")
+    print(f"  {len(b['segments'])} segments; scores: hook {sc['hook']}, visuals {sc['visuals']}, script {sc['script']}, "
+          f"sound {sc['sound']}, packaging {sc['packaging']}")
+    print(f"  our angle: {b['remake']['angle']}")
+    print(f"  report: {breakdowns_dir(s.root) / v['id'] / 'report.md'}")
+
+
 def cmd_intel(a):
     from pathlib import Path
     from .config import load_settings
@@ -456,6 +469,10 @@ def main(argv=None):
     sc.set_defaults(f=cmd_scout)
     pk = sub.add_parser("picker", help="Picker: choose the top 10 trending Shorts and the best one to remake")
     pk.set_defaults(f=cmd_picker)
+    bd = sub.add_parser("breakdown", help="Breakdown: take the best pick apart segment by segment")
+    bd.add_argument("--id", help="another video from the latest top 10 instead of the best pick")
+    bd.add_argument("--again", action="store_true", help="redo it even if it was already broken down")
+    bd.set_defaults(f=cmd_breakdown)
     it = sub.add_parser("intel", help="market scan: scan now, pull the cloud's results, or show them")
     it.add_argument("action", choices=["scan", "pull", "show"])
     it.add_argument("--store", help="folder to keep the data in (default data/intel)")

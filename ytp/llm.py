@@ -9,6 +9,7 @@ Safety rules enforced here:
 """
 from __future__ import annotations
 
+import base64
 import json
 import os
 import re
@@ -16,6 +17,7 @@ import shutil
 import subprocess
 import tempfile
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Protocol
 
 STRIP_ENV = (
@@ -54,7 +56,24 @@ class LLMResult:
 
 class Runner(Protocol):
     def run(self, prompt: str, *, tools: list[str], max_turns: int,
-            resume: str | None = None) -> LLMResult: ...
+            resume: str | None = None, images: list[Path] | None = None) -> LLMResult: ...
+
+
+IMAGE_TYPES = {b"\xff\xd8\xff": "image/jpeg", b"\x89PNG": "image/png", b"RIFF": "image/webp"}
+
+
+def image_message(prompt: str, images: list[Path]) -> str:
+    """One stream-json user turn carrying the images inline, so the model sees them with NO file tool."""
+    content: list[dict] = []
+    for p in images:
+        data = Path(p).read_bytes()
+        mt = next((t for magic, t in IMAGE_TYPES.items() if data.startswith(magic)), None)
+        if mt is None:
+            raise LLMError(f"not an image: {Path(p).name}")
+        content.append({"type": "image", "source": {"type": "base64", "media_type": mt,
+                                                    "data": base64.b64encode(data).decode()}})
+    content.append({"type": "text", "text": prompt})
+    return json.dumps({"type": "user", "message": {"role": "user", "content": content}}) + "\n"
 
 
 def clean_env() -> dict[str, str]:
@@ -96,11 +115,16 @@ class ClaudeRunner:
         return [f for f in ("--print", "--output-format", "--allowedTools") if not self.supports(f)]
 
     # -- command
-    def build_cmd(self, tools: list[str], max_turns: int, resume: str | None) -> list[str]:
+    def build_cmd(self, tools: list[str], max_turns: int, resume: str | None, images: bool = False) -> list[str]:
         bad = FORBIDDEN_TOOLS.intersection(tools)
         if bad:
             raise LLMError(f"agent asked for forbidden tools: {sorted(bad)}")
-        cmd = [self.exe, "-p", "--output-format", "json"]
+        if images:   # pictures travel inside the prompt itself (stream-json), never through a file tool
+            if not self.supports("--input-format"):
+                raise LLMError("this claude version cannot take images in headless mode")
+            cmd = [self.exe, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"]
+        else:
+            cmd = [self.exe, "-p", "--output-format", "json"]
         if self.supports("--tools"):                       # restricts the tool set itself
             cmd += ["--tools", ",".join(tools)]
         cmd += ["--allowedTools", ",".join(tools) if tools else ""]
@@ -116,11 +140,13 @@ class ClaudeRunner:
             cmd += ["--resume", resume]
         return cmd
 
-    def run(self, prompt: str, *, tools: list[str], max_turns: int, resume: str | None = None) -> LLMResult:
-        cmd = self.build_cmd(tools, max_turns, resume)
+    def run(self, prompt: str, *, tools: list[str], max_turns: int, resume: str | None = None,
+            images: list[Path] | None = None) -> LLMResult:
+        cmd = self.build_cmd(tools, max_turns, resume, images=bool(images))
+        stdin = image_message(prompt, images) if images else prompt
         with tempfile.TemporaryDirectory(prefix="ytp-llm-") as cwd:
             try:
-                p = subprocess.run(cmd, input=prompt, capture_output=True, text=True, encoding="utf-8",
+                p = subprocess.run(cmd, input=stdin, capture_output=True, text=True, encoding="utf-8",
                                    errors="replace", env=clean_env(), cwd=cwd, timeout=self.timeout_s,
                                    creationflags=NO_WINDOW)
             except subprocess.TimeoutExpired as e:
