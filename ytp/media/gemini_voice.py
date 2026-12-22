@@ -28,8 +28,11 @@ FEEL = {
     "suspense": "low suspense, holding back", "tension": "rising tension", "dread": "hushed dread",
     "urgency": "urgent and intense", "calm": "calm and soothing", "warmth": "warm and reassuring",
     "playful": "playful, a hint of a smile", "triumph": "triumphant", "sadness": "soft and sad",
-    "shock": "stunned disbelief",
+    "shock": "stunned disbelief", "excitement": "bursting with excitement, big energy",
+    "joy": "happy and delighted, smiling while speaking",
 }
+UPBEAT = ("an upbeat, happy space-facts host: bright, energetic and genuinely excited, smiling while talking; "
+          "never flat, every line performed with feeling")
 PACE = {"slow": "slow", "medium": "measured", "fast": "quick"}
 
 
@@ -41,29 +44,30 @@ class VoiceLimit(VoiceError):
     """The free daily or per-minute allowance is used up."""
 
 
-def style(line: dict) -> str:
+def style(line: dict, persona: str = NARRATOR) -> str:
     s = f"{FEEL.get(line.get('emotion', ''), line.get('emotion', 'natural'))}, {PACE.get(line.get('pace', 'medium'), 'measured')} pace"
     if line.get("emphasis"):
         s += ", stressing " + ", ".join(f"'{w}'" for w in line["emphasis"])
-    return f"{s}; as {NARRATOR}"
+    return f"{s}; as {persona}"
 
 
-def passage(lines: list[dict]) -> list[dict]:
+def passage(lines: list[dict], persona: str = NARRATOR) -> list[dict]:
     items = []
     for ln in lines:
         text = ln["text"].strip()
         if float(ln.get("pause_after_s", 0.3)) >= 0.3:
             text += " <short pause>"
         items.append({"type": "text", "text": text,
-                      "annotations": [{"type": "speech_metadata", "style": style(ln)}]})
+                      "annotations": [{"type": "speech_metadata", "style": style(ln, persona)}]})
     return items
 
 
-def speak(lines: list[dict], voice: str, key: str, model: str = MODEL, timeout: int = 180) -> np.ndarray:
+def speak(lines: list[dict], voice: str, key: str, model: str = MODEL, timeout: int = 180,
+          persona: str = NARRATOR) -> np.ndarray:
     """lines: [{text, emotion, pace, emphasis, pause_after_s}] -> mono float32 audio at SR."""
     if not key:
         raise VoiceError("no Gemini key (GEMINI_API_KEY in .env)")
-    body = json.dumps({"model": model, "input": [{"type": "user_input", "content": passage(lines)}],
+    body = json.dumps({"model": model, "input": [{"type": "user_input", "content": passage(lines, persona)}],
                        "response_format": {"type": "audio"},
                        "generation_config": {"speech_config": [{"voice": voice}]}}).encode()
     last = ""

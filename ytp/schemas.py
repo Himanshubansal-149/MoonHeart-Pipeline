@@ -498,7 +498,7 @@ class BreakdownOutput(AgentEnvelope):
 
 # ------------------------------------------------------------------ team: remaker
 Emotion = Literal["awe", "wonder", "curiosity", "suspense", "tension", "dread", "urgency", "calm", "warmth",
-                  "playful", "triumph", "sadness", "shock"]
+                  "playful", "triumph", "sadness", "shock", "excitement", "joy"]
 
 
 class Delivery(Strict):

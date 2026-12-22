@@ -23,7 +23,7 @@ EMOTION = {
     "awe": (-10, -3, 0), "wonder": (-6, 1, 0), "curiosity": (-2, 2, 0), "suspense": (-12, -4, -5),
     "tension": (-4, -3, 0), "dread": (-16, -6, -5), "urgency": (8, 1, 5), "calm": (-12, -2, -5),
     "warmth": (-10, -1, 0), "playful": (4, 3, 0), "triumph": (2, 2, 5), "sadness": (-14, -4, -8),
-    "shock": (0, 3, 5),
+    "shock": (0, 3, 5), "excitement": (10, 5, 6), "joy": (6, 4, 4),
 }
 PACE = {"slow": -8, "medium": 0, "fast": 8}
 
