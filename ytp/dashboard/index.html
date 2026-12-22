@@ -1,0 +1,400 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MoonHeart dashboard</title>
+<style>
+  :root {
+    --bg: #070b1f; --panel: #0f1633; --panel-2: #141d42; --line: #24305f;
+    --text: #e8ecff; --muted: #97a3cf; --accent: #6fb6ff; --accent-2: #3f7cf0;
+    --good: #4fd1a5; --warn: #ffc857; --bad: #ff6b81;
+    --mono: ui-monospace, "Cascadia Code", Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 14px/1.5 "Segoe UI", system-ui, sans-serif; }
+  header { display: flex; align-items: center; gap: 16px; padding: 14px 24px;
+           border-bottom: 1px solid var(--line); background: linear-gradient(90deg, #0b1230, #101a45);
+           position: sticky; top: 0; z-index: 5; }
+  header h1 { margin: 0; font-size: 18px; letter-spacing: .5px; }
+  header .sub { color: var(--muted); font-size: 13px; }
+  header .spacer { flex: 1; }
+  nav { display: flex; gap: 4px; padding: 10px 24px; border-bottom: 1px solid var(--line);
+        background: var(--panel); position: sticky; top: 57px; z-index: 4; flex-wrap: wrap; }
+  nav button { background: transparent; color: var(--muted); border: 0; padding: 8px 14px;
+               border-radius: 8px; cursor: pointer; font: inherit; }
+  nav button.on, nav button:hover { background: var(--panel-2); color: var(--text); }
+  main { padding: 20px 24px 60px; max-width: 1500px; margin: 0 auto; }
+  .grid { display: grid; gap: 14px; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; }
+  .card h3 { margin: 0 0 8px; font-size: 13px; color: var(--muted); font-weight: 600;
+             text-transform: uppercase; letter-spacing: .6px; }
+  .big { font-size: 28px; font-weight: 700; }
+  .row { display: flex; gap: 14px; flex-wrap: wrap; }
+  .col { flex: 1 1 420px; min-width: 0; }
+  section { margin-top: 18px; }
+  section > h2 { font-size: 15px; margin: 0 0 10px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; position: sticky; top: 0; background: var(--panel); }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  tr.click { cursor: pointer; } tr.click:hover, tr.sel { background: var(--panel-2); }
+  .pill { display: inline-block; padding: 1px 9px; border-radius: 999px; font-size: 12px;
+          background: var(--panel-2); border: 1px solid var(--line); white-space: nowrap; }
+  .pill.good { color: var(--good); border-color: #23624f; } .pill.warn { color: var(--warn); border-color: #6b5424; }
+  .pill.bad { color: var(--bad); border-color: #6e2a3a; }
+  .muted { color: var(--muted); } .small { font-size: 12px; }
+  pre { background: #050817; border: 1px solid var(--line); border-radius: 10px; padding: 12px;
+        overflow: auto; max-height: 520px; font: 12px/1.45 var(--mono); white-space: pre-wrap;
+        word-break: break-word; margin: 6px 0 0; }
+  details { background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+            padding: 8px 12px; margin: 8px 0; }
+  details summary { cursor: pointer; }
+  .btn { background: var(--accent-2); color: white; border: 0; padding: 7px 14px; border-radius: 8px;
+         cursor: pointer; font: inherit; }
+  .btn.ghost { background: var(--panel-2); border: 1px solid var(--line); color: var(--text); }
+  .btn:disabled { opacity: .5; cursor: wait; }
+  .note { background: #1a1433; border: 1px solid #4b3a7a; border-radius: 10px; padding: 10px 14px; margin: 10px 0; }
+  .err { background: #2a1020; border: 1px solid #6e2a3a; border-radius: 10px; padding: 10px 14px; margin: 10px 0; }
+  .chan { display: flex; gap: 14px; align-items: center; }
+  .chan img { width: 64px; height: 64px; border-radius: 50%; border: 2px solid var(--line); }
+  .bar { height: 8px; background: var(--panel-2); border-radius: 4px; overflow: hidden; }
+  .bar > i { display: block; height: 100%; background: var(--accent); }
+  .tl { border-left: 2px solid var(--line); margin-left: 6px; padding-left: 14px; }
+  .tl div { position: relative; margin-bottom: 8px; }
+  .tl div::before { content: ""; position: absolute; left: -20px; top: 6px; width: 10px; height: 10px;
+                    border-radius: 50%; background: var(--accent); }
+  svg text { fill: var(--muted); font-size: 11px; }
+  .split { display: grid; grid-template-columns: 340px 1fr; gap: 14px; }
+  @media (max-width: 900px) { .split { grid-template-columns: 1fr; } }
+  input[type=search], select { background: var(--panel-2); color: var(--text); border: 1px solid var(--line);
+                               border-radius: 8px; padding: 6px 10px; font: inherit; }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>🌙 MoonHeart</h1>
+    <div class="sub" id="hdr-sub">loading…</div>
+  </div>
+  <div class="spacer"></div>
+  <span id="hdr-state" class="pill">…</span>
+  <button class="btn ghost" id="btn-pause">Pause pipeline</button>
+  <button class="btn ghost" id="btn-reload">Refresh</button>
+</header>
+<nav id="tabs"></nav>
+<main id="view"></main>
+
+<script>
+"use strict";
+const TABS = [["overview","Overview"],["youtube","YouTube channel"],["jobs","Jobs & agent I/O"],
+              ["team","Agent team"],["messages","Messages"],["ideas","Ideas ledger"],["logs","Logs"]];
+let tab = location.hash.slice(1) || "overview", selectedJob = null, cache = {};
+
+const $ = (s, el = document) => el.querySelector(s);
+const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const num = v => (v === null || v === undefined || v === "") ? "–" : Number(v).toLocaleString("en-IN");
+const dt = v => v ? new Date(v).toLocaleString() : "–";
+const mins = v => v == null ? "–" : (v >= 120 ? (v/60).toFixed(1) + " h" : Math.round(v) + " min");
+const secs = v => v == null ? "–" : `${Math.floor(v/60)}:${String(Math.round(v%60)).padStart(2,"0")}`;
+const pct = v => v == null ? "–" : Number(v).toFixed(1) + "%";
+const statePill = s => {
+  const cls = ["failed","rejected"].includes(s) ? "bad" : ["uploaded","measured","approved","qa_passed"].includes(s) ? "good" : "warn";
+  return `<span class="pill ${cls}">${esc(s)}</span>`;
+};
+
+async function api(path, opts) {
+  const r = await fetch("/api/" + path, opts);
+  const ct = r.headers.get("content-type") || "";
+  const body = ct.includes("json") ? await r.json() : await r.text();
+  if (!r.ok) throw new Error(body && body.error ? body.error : r.status + " " + r.statusText);
+  return body;
+}
+const act = path => api(path, {method: "POST", headers: {"X-Ytp-Action": "1"}});
+
+function renderTabs() {
+  $("#tabs").innerHTML = TABS.map(([k, l]) => `<button data-t="${k}" class="${k === tab ? "on" : ""}">${l}</button>`).join("");
+  $("#tabs").onclick = e => { const t = e.target.dataset.t; if (t) { tab = t; location.hash = t; go(); } };
+}
+
+async function header() {
+  const o = await api("overview"); cache.overview = o;
+  const c = o.channel, p = o.pipeline;
+  $("#hdr-sub").textContent = `${c.handle || ""} · ${c.niche} · phase ${p.phase}`;
+  $("#hdr-state").className = "pill " + (p.paused ? "bad" : p.usage_limit_until ? "warn" : "good");
+  $("#hdr-state").textContent = p.paused ? "paused" : p.usage_limit_until ? "usage limit" : "running";
+  $("#btn-pause").textContent = p.paused ? "Resume pipeline" : "Pause pipeline";
+  return o;
+}
+
+async function go() {
+  renderTabs();
+  const v = $("#view");
+  v.innerHTML = `<p class="muted">Loading…</p>`;
+  try { await header(); await VIEWS[tab](v); }
+  catch (e) { v.innerHTML = `<div class="err">${esc(e.message)}</div>`; }
+}
+
+/* ---------------- Overview ---------------- */
+async function viewOverview(v) {
+  const o = cache.overview, y = o.youtube, p = o.pipeline;
+  const conn = !y.client_file ? `<span class="pill bad">client file missing</span>`
+    : !y.token_file ? `<span class="pill warn">not signed in</span>` : `<span class="pill good">connected</span>`;
+  const states = Object.entries(p.jobs_by_state).map(([s, n]) => `${statePill(s)} ${n}`).join(" ") || `<span class="muted">no jobs yet</span>`;
+  v.innerHTML = `
+  <div class="grid">
+    <div class="card"><h3>Subscribers</h3><div class="big">${num(y.subscribers)}</div></div>
+    <div class="card"><h3>Channel views</h3><div class="big">${num(y.views)}</div></div>
+    <div class="card"><h3>Videos</h3><div class="big">${num(y.videos)}</div></div>
+    <div class="card"><h3>Jobs</h3><div class="big">${num(p.jobs_total)}</div><div class="small">${states}</div></div>
+    <div class="card"><h3>Messages for you</h3><div class="big">${num(p.owner_messages_open)}</div></div>
+    <div class="card"><h3>Pipeline</h3><div>${p.paused ? '<span class="pill bad">paused</span>' : '<span class="pill good">active</span>'}</div>
+      <div class="small muted">usage limit: ${esc(p.usage_limit_until || "none")}<br>model: ${esc(p.llm_model)}</div></div>
+  </div>
+  <section class="row">
+    <div class="card col"><h3>YouTube connection</h3>
+      <p>${conn} <span class="muted small">last sync: ${dt(y.synced_at)}</span></p>
+      ${!y.token_file ? `<div class="note">Sign in once: in the terminal run <code>python -m ytp youtube login</code>, choose the <b>MoonHeart</b> channel, then click <b>Sync now</b>.</div>` : ""}
+      ${Object.keys(y.errors || {}).length ? `<div class="err small">${Object.entries(y.errors).map(([k, e]) => `<b>${esc(k)}</b>: ${esc(e)}`).join("<br>")}</div>` : ""}
+      <button class="btn" id="btn-sync" ${y.token_file ? "" : "disabled"}>Sync now</button>
+    </div>
+    <div class="card col"><h3>Channel</h3>
+      <table><tr><td class="muted">Name</td><td>${esc(o.channel.name)}</td></tr>
+      <tr><td class="muted">Handle</td><td>${esc(o.channel.handle)}</td></tr>
+      <tr><td class="muted">Channel ID</td><td>${esc(o.channel.id)}</td></tr>
+      <tr><td class="muted">Languages</td><td>${esc(o.channel.languages)}</td></tr></table>
+    </div>
+    <div class="card col"><h3>Last agent run</h3>
+      ${p.last_run ? `<table><tr><td class="muted">Agent</td><td>${esc(p.last_run.agent)}</td></tr>
+        <tr><td class="muted">Job</td><td>${esc(p.last_run.job_id)}</td></tr>
+        <tr><td class="muted">Status</td><td>${statePill(p.last_run.status)} attempts ${esc(p.last_run.attempts)}</td></tr>
+        <tr><td class="muted">Started</td><td>${dt(p.last_run.started_at)}</td></tr></table>` : `<p class="muted">No runs yet.</p>`}
+    </div>
+  </section>`;
+  const b = $("#btn-sync"); if (b) b.onclick = () => doSync(b);
+}
+
+async function doSync(b) {
+  b.disabled = true; b.textContent = "Syncing…";
+  try { const r = await act("youtube/sync"); b.textContent = "Synced"; await go(); }
+  catch (e) { b.disabled = false; b.textContent = "Sync now"; alert(e.message); }
+}
+
+/* ---------------- YouTube ---------------- */
+function lineChart(rows, key, label) {
+  if (!rows || !rows.length) return `<p class="muted">No daily data yet.</p>`;
+  const W = 700, H = 180, P = 34, vals = rows.map(r => +r[key] || 0), max = Math.max(1, ...vals);
+  const x = i => P + i * (W - 2 * P) / Math.max(1, rows.length - 1), y = val => H - P - val * (H - 2 * P) / max;
+  const pts = vals.map((val, i) => `${x(i)},${y(val)}`).join(" ");
+  const ticks = [0, Math.floor(rows.length / 2), rows.length - 1].filter((v, i, a) => a.indexOf(v) === i);
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="${esc(label)}">
+    <line x1="${P}" y1="${H-P}" x2="${W-P}" y2="${H-P}" stroke="#24305f"/>
+    <text x="${P-6}" y="${y(max)+4}" text-anchor="end">${num(max)}</text><text x="${P-6}" y="${H-P+4}" text-anchor="end">0</text>
+    <polyline points="${pts}" fill="none" stroke="#6fb6ff" stroke-width="2"/>
+    ${vals.map((val, i) => `<circle cx="${x(i)}" cy="${y(val)}" r="2.5" fill="#6fb6ff"><title>${esc(rows[i].day)}: ${num(val)}</title></circle>`).join("")}
+    ${ticks.map(i => `<text x="${x(i)}" y="${H-P+16}" text-anchor="middle">${esc(rows[i].day.slice(5))}</text>`).join("")}
+  </svg>`;
+}
+function bars(rows, key, labelKey) {
+  if (!rows || !rows.length) return `<p class="muted">No data yet.</p>`;
+  const max = Math.max(1, ...rows.map(r => +r[key] || 0));
+  return `<table>${rows.map(r => `<tr><td style="width:38%">${esc(r[labelKey])}</td>
+    <td><div class="bar"><i style="width:${(100 * (+r[key] || 0) / max).toFixed(1)}%"></i></div></td>
+    <td class="num" style="width:80px">${num(r[key])}</td></tr>`).join("")}</table>`;
+}
+async function viewYoutube(v) {
+  const {status, snapshot: s} = await api("youtube");
+  if (!s) {
+    v.innerHTML = `<div class="note">${status.client_file ? "" : "Put <code>client_secret.json</code> in <code>secrets/</code>. "}
+      ${status.token_file ? "Connected, but not synced yet." : "Not signed in yet: run <code>python -m ytp youtube login</code> in the terminal."}</div>
+      <button class="btn" id="btn-sync" ${status.token_file ? "" : "disabled"}>Sync now</button>`;
+    const b = $("#btn-sync"); if (b) b.onclick = () => doSync(b); return;
+  }
+  const ch = s.channel || {}, sn = ch.snippet || {}, st = ch.statistics || {}, br = (ch.brandingSettings || {}).channel || {};
+  const t28 = s.totals_28d || {}, life = s.totals_lifetime || {};
+  const titles = Object.fromEntries((s.videos || []).map(x => [x.id, x.snippet.title]));
+  v.innerHTML = `
+  ${Object.keys(s.errors || {}).length ? `<div class="err small">${Object.entries(s.errors).map(([k, e]) => `<b>${esc(k)}</b>: ${esc(e)}`).join("<br>")}</div>` : ""}
+  <div class="card chan">
+    ${sn.thumbnails ? `<img src="${esc((sn.thumbnails.medium || sn.thumbnails.default).url)}" alt="">` : ""}
+    <div><div class="big" style="font-size:22px">${esc(sn.title)}</div>
+    <div class="muted">${esc(sn.customUrl)} · created ${dt(sn.publishedAt)} · synced ${dt(s.synced_at)}</div></div>
+    <div class="spacer" style="flex:1"></div><button class="btn" id="btn-sync">Sync now</button>
+  </div>
+  <section class="grid">
+    <div class="card"><h3>Subscribers</h3><div class="big">${num(st.subscriberCount)}</div></div>
+    <div class="card"><h3>Total views</h3><div class="big">${num(st.viewCount)}</div></div>
+    <div class="card"><h3>Videos</h3><div class="big">${num(st.videoCount)}</div></div>
+    <div class="card"><h3>Views · 28 days</h3><div class="big">${num(t28.views)}</div></div>
+    <div class="card"><h3>Watch time · 28 days</h3><div class="big">${mins(t28.estimatedMinutesWatched)}</div></div>
+    <div class="card"><h3>Watch time · lifetime</h3><div class="big">${mins(life.estimatedMinutesWatched)}</div>
+      <div class="small muted">YPP goal 8,000 h</div><div class="bar"><i style="width:${Math.min(100, (life.estimatedMinutesWatched || 0) / 60 / 80).toFixed(2)}%"></i></div></div>
+    <div class="card"><h3>Avg view duration · 28d</h3><div class="big">${secs(t28.averageViewDuration)}</div></div>
+    <div class="card"><h3>Avg % viewed · 28d</h3><div class="big">${pct(t28.averageViewPercentage)}</div></div>
+    <div class="card"><h3>Subs gained / lost · 28d</h3><div class="big">${num(t28.subscribersGained)} / ${num(t28.subscribersLost)}</div></div>
+    <div class="card"><h3>Likes · comments · shares</h3><div class="big" style="font-size:20px">${num(t28.likes)} · ${num(t28.comments)} · ${num(t28.shares)}</div></div>
+  </section>
+  <section class="row">
+    <div class="card col"><h3>Daily views (${esc(s.window?.startDate)} → ${esc(s.window?.endDate)})</h3>${lineChart(s.daily, "views", "daily views")}</div>
+    <div class="card col"><h3>Daily watch minutes</h3>${lineChart(s.daily, "estimatedMinutesWatched", "daily watch minutes")}</div>
+  </section>
+  <section class="row">
+    <div class="card col"><h3>Top countries (views)</h3>${bars(s.countries, "views", "country")}</div>
+    <div class="card col"><h3>Traffic sources (views)</h3>${bars(s.traffic_sources, "views", "insightTrafficSourceType")}</div>
+    <div class="card col"><h3>Devices (views)</h3>${bars(s.devices, "views", "deviceType")}</div>
+  </section>
+  <section class="card"><h3>Videos (${(s.videos || []).length})</h3>
+    <table><tr><th>Title</th><th>Published</th><th>Privacy</th><th>Length</th><th class="num">Views</th><th class="num">Likes</th><th class="num">Comments</th></tr>
+    ${(s.videos || []).map(x => `<tr><td><a style="color:var(--accent)" target="_blank" rel="noopener" href="https://youtu.be/${esc(x.id)}">${esc(x.snippet.title)}</a></td>
+      <td>${dt(x.snippet.publishedAt)}</td><td>${esc(x.status.privacyStatus)}</td><td>${esc((x.contentDetails.duration || "").replace("PT", "").toLowerCase())}</td>
+      <td class="num">${num(x.statistics.viewCount)}</td><td class="num">${num(x.statistics.likeCount)}</td><td class="num">${num(x.statistics.commentCount)}</td></tr>`).join("") || `<tr><td colspan="7" class="muted">No videos yet.</td></tr>`}
+    </table></section>
+  <section class="card"><h3>Top videos · 28 days</h3>
+    <table><tr><th>Video</th><th class="num">Views</th><th class="num">Watch time</th><th class="num">Avg duration</th><th class="num">Avg % viewed</th><th class="num">Subs</th></tr>
+    ${(s.top_videos || []).map(r => `<tr><td>${esc(titles[r.video] || r.video)}</td><td class="num">${num(r.views)}</td><td class="num">${mins(r.estimatedMinutesWatched)}</td>
+      <td class="num">${secs(r.averageViewDuration)}</td><td class="num">${pct(r.averageViewPercentage)}</td><td class="num">${num(r.subscribersGained)}</td></tr>`).join("") || `<tr><td colspan="6" class="muted">No data yet.</td></tr>`}
+    </table></section>
+  <section class="row">
+    <div class="card col"><h3>Playlists</h3>${(s.playlists || []).map(p => `<div>${esc(p.snippet.title)} <span class="muted small">${num(p.contentDetails.itemCount)} videos · ${esc(p.status.privacyStatus)}</span></div>`).join("") || `<p class="muted">None yet.</p>`}</div>
+    <div class="card col"><h3>Channel settings</h3><table>
+      <tr><td class="muted">Country</td><td>${esc(br.country || sn.country)}</td></tr>
+      <tr><td class="muted">Made for kids</td><td>${esc((ch.status || {}).madeForKids)}</td></tr>
+      <tr><td class="muted">Keywords</td><td class="small">${esc(br.keywords)}</td></tr>
+      <tr><td class="muted">Default language</td><td>${esc(br.defaultLanguage || sn.defaultLanguage)}</td></tr>
+      <tr><td class="muted">Translations</td><td>${esc(Object.keys(ch.localizations || {}).join(", ") || "none")}</td></tr></table></div>
+  </section>
+  <details><summary>Channel description</summary><pre>${esc(sn.description)}</pre></details>
+  <details><summary>Raw snapshot (everything the sync fetched)</summary><pre>${esc(JSON.stringify(s, null, 2))}</pre></details>`;
+  $("#btn-sync").onclick = e => doSync(e.target);
+}
+
+/* ---------------- Jobs & agent I/O ---------------- */
+async function viewJobs(v) {
+  const jobs = await api("jobs");
+  if (!selectedJob && jobs.length) selectedJob = jobs[0].id;
+  v.innerHTML = `<div class="split">
+    <div class="card" style="padding:0;max-height:80vh;overflow:auto"><table>
+      <tr><th>Job</th><th>State</th></tr>
+      ${jobs.map(j => `<tr class="click ${j.id === selectedJob ? "sel" : ""}" data-id="${esc(j.id)}"><td>${esc(j.id)}<div class="small muted">${esc(j.title || "topic not picked")}</div></td><td>${statePill(j.state)}</td></tr>`).join("") || `<tr><td class="muted">No jobs yet.</td></tr>`}
+    </table></div>
+    <div id="jobd"></div></div>`;
+  v.querySelector("table").onclick = e => { const tr = e.target.closest("tr[data-id]"); if (tr) { selectedJob = tr.dataset.id; viewJobs(v); } };
+  if (selectedJob) jobDetail($("#jobd"), selectedJob);
+}
+
+async function jobDetail(el, id) {
+  const d = await api("jobs/" + encodeURIComponent(id));
+  const j = d.job;
+  const traces = d.files.filter(f => f.path.startsWith("trace/"));
+  const arts = d.files.filter(f => !f.path.startsWith("trace/"));
+  el.innerHTML = `
+  <div class="card"><h3>Job ${esc(j.id)}</h3>
+    <div>${statePill(j.state)} ${j.reason ? `<span class="muted small">${esc(j.reason)}</span>` : ""}</div>
+    <div class="small muted">created ${dt(j.created_at)} · updated ${dt(j.updated_at)}</div></div>
+  <section class="row">
+    <div class="card col"><h3>State history</h3><div class="tl">${d.transitions.map(t => `<div><b>${esc(t.from_state)} → ${esc(t.to_state)}</b> <span class="muted small">by ${esc(t.actor)} · ${dt(t.at)}</span>${t.reason ? `<div class="small muted">${esc(t.reason)}</div>` : ""}</div>`).join("") || `<span class="muted">No transitions yet.</span>`}</div></div>
+    <div class="card col"><h3>Agent runs</h3><table><tr><th>Agent</th><th>Status</th><th class="num">Attempts</th><th>Started</th><th>Ended</th></tr>
+      ${d.runs.map(r => `<tr><td>${esc(r.agent)}</td><td>${statePill(r.status)}</td><td class="num">${esc(r.attempts)}</td><td class="small">${dt(r.started_at)}</td><td class="small">${dt(r.ended_at)}</td></tr>${r.detail ? `<tr><td colspan="5"><pre>${esc(r.detail)}</pre></td></tr>` : ""}`).join("") || `<tr><td colspan="5" class="muted">No runs yet.</td></tr>`}</table></div>
+  </section>
+  <section><h2>Agent input and output (every prompt and reply)</h2>
+    ${traces.length ? "" : `<p class="muted small">No recorded exchanges for this job. Exchanges are recorded for every run from now on.</p>`}
+    <div id="traces"></div></section>
+  <section><h2>Outputs (files)</h2>
+    ${arts.map(f => `<details data-file="${esc(f.path)}"><summary>${esc(f.path)} <span class="muted small">${num(f.bytes)} bytes · ${dt(f.modified)}</span></summary><pre class="muted">Open to load…</pre></details>`).join("") || `<p class="muted">No files yet.</p>`}
+  </section>
+  <section><h2>Messages on this job</h2>${msgTable(d.messages)}</section>
+  <details><summary>Job data (stored state)</summary><pre>${esc(JSON.stringify(j.data, null, 2))}</pre></details>`;
+  el.querySelectorAll("details[data-file]").forEach(det => det.addEventListener("toggle", async () => {
+    if (!det.open || det.dataset.loaded) return;
+    det.dataset.loaded = 1;
+    const txt = await fetch(`/api/jobs/${encodeURIComponent(id)}/file?path=${encodeURIComponent(det.dataset.file)}`).then(r => r.text());
+    let shown = txt; try { shown = JSON.stringify(JSON.parse(txt), null, 2); } catch (_) {}
+    det.querySelector("pre").className = ""; det.querySelector("pre").textContent = shown;
+  }));
+  const tdiv = $("#traces");
+  for (const f of traces) {
+    const t = await fetch(`/api/jobs/${encodeURIComponent(id)}/file?path=${encodeURIComponent(f.path)}`).then(r => r.json()).catch(() => null);
+    if (!t) continue;
+    const m = t.meta || {};
+    tdiv.insertAdjacentHTML("beforeend", `<details><summary><b>${esc(t.agent)}</b> · ${esc(t.kind)} · attempt ${esc(t.attempt)}
+      ${t.valid ? '<span class="pill good">valid</span>' : '<span class="pill bad">rejected</span>'}
+      <span class="muted small">${dt(t.at)}${m.duration_ms ? " · " + (m.duration_ms / 1000).toFixed(0) + " s" : ""}${m.num_turns ? " · " + m.num_turns + " turns" : ""}</span></summary>
+      ${t.validation_errors ? `<div class="err small"><b>Why it was sent back:</b><pre>${esc(t.validation_errors)}</pre></div>` : ""}
+      <div class="small muted">tools: ${esc((t.tools || []).join(", ") || "none")} · session ${esc(t.session_id || "–")}${t.resumed_session ? " (continued)" : ""}</div>
+      <h4>Input (prompt sent to the agent)</h4><pre>${esc(t.prompt)}</pre>
+      <h4>Output (agent's reply)</h4><pre>${esc(t.response)}</pre>
+      <details><summary>Run metadata</summary><pre>${esc(JSON.stringify(m, null, 2))}</pre></details></details>`);
+  }
+}
+
+/* ---------------- Team ---------------- */
+async function viewTeam(v) {
+  const team = await api("team");
+  v.innerHTML = `<p class="muted">The nine agents, in pipeline order. Each receives the previous agent's output and its own brief; agents talk through the message board.</p>
+  ${team.map((a, i) => `<div class="card" style="margin-bottom:12px">
+    <div class="row" style="align-items:baseline"><div class="big" style="font-size:18px">${i + 1}. ${esc(a.name)}</div>
+      <div class="muted">${esc(a.does)}</div></div>
+    <table style="margin-top:8px"><tr><td class="muted" style="width:170px">Input</td><td>${esc(a.consumes)}</td></tr>
+      <tr><td class="muted">Output</td><td>${esc(a.produces)}</td></tr>
+      <tr><td class="muted">Next agents need</td><td>${esc(a.downstream_needs)}</td></tr>
+      ${a.independent_of.length ? `<tr><td class="muted">Never sees messages from</td><td>${esc(a.independent_of.join(", "))}</td></tr>` : ""}
+      <tr><td class="muted">Runs</td><td>${a.stats ? `${num(a.stats.runs)} total · ${num(a.stats.ok)} ok · ${num(a.stats.failed)} failed · last ${dt(a.stats.last_run)}` : "none yet"}</td></tr></table>
+    <details><summary>Full brief (its instructions)</summary><pre>${esc(a.brief)}</pre></details></div>`).join("")}`;
+}
+
+/* ---------------- Messages ---------------- */
+function msgTable(ms) {
+  if (!ms.length) return `<p class="muted">No messages.</p>`;
+  return `<table><tr><th>#</th><th>Kind</th><th>From → to</th><th>Job</th><th>Message</th><th>Status</th></tr>
+    ${ms.map(m => `<tr><td>${m.id}</td><td><span class="pill">${esc(m.kind)}</span></td><td>${esc(m.sender)} → ${esc(m.recipient)}</td>
+      <td class="small">${esc(m.job_id || "all jobs")}</td><td>${esc(m.body)}${m.resolution ? `<div class="small muted">answer: ${esc(m.resolution)}</div>` : ""}</td>
+      <td>${m.resolved_at ? '<span class="pill good">done</span>' : '<span class="pill warn">open</span>'}<div class="small muted">${dt(m.created_at)}</div></td></tr>`).join("")}</table>`;
+}
+async function viewMessages(v) {
+  const ms = await api("messages");
+  const who = [...new Set(ms.map(m => m.recipient))].sort();
+  v.innerHTML = `<div class="row" style="align-items:center;margin-bottom:10px"><label class="muted">To:
+    <select id="f-to"><option value="">everyone</option>${who.map(w => `<option>${esc(w)}</option>`).join("")}</select></label>
+    <label class="muted"><input type="checkbox" id="f-open"> open only</label></div><div class="card" id="mlist"></div>`;
+  const draw = () => { const to = $("#f-to").value, open = $("#f-open").checked;
+    $("#mlist").innerHTML = msgTable(ms.filter(m => (!to || m.recipient === to) && (!open || !m.resolved_at))); };
+  $("#f-to").onchange = draw; $("#f-open").onchange = draw; draw();
+}
+
+/* ---------------- Ideas ---------------- */
+async function viewIdeas(v) {
+  const rows = await api("ideas");
+  v.innerHTML = `<div class="row" style="margin-bottom:10px"><input type="search" id="q" placeholder="Filter ideas…" style="flex:1">
+    <select id="stage"><option value="">all stages</option><option>final</option><option>candidate</option></select></div>
+    <div class="card" style="padding:0;overflow:auto"><table id="it"></table></div>`;
+  const draw = () => { const q = $("#q").value.toLowerCase(), st = $("#stage").value;
+    const r = rows.filter(x => (!st || x.stage === st) && (!q || (x.title + x.category).toLowerCase().includes(q)));
+    $("#it").innerHTML = `<tr><th>Job</th><th>Stage</th><th class="num">Rank</th><th class="num">Score</th><th>Idea</th><th>Category</th><th>Picked</th><th>Outcome</th></tr>` +
+      (r.map(x => `<tr><td class="small">${esc(x.job_id)}</td><td>${esc(x.stage)}</td><td class="num">${esc(x.rank ?? "–")}</td><td class="num">${x.score == null ? "–" : Number(x.score).toFixed(1)}</td>
+        <td>${esc(x.title)}</td><td>${esc(x.category)}</td><td>${x.picked ? `<span class="pill good">picked</span><div class="small muted">${esc(x.pick_reason || "")}</div>` : ""}</td><td class="small">${esc(x.outcome || "")}</td></tr>`).join("")
+       || `<tr><td colspan="8" class="muted">No ideas recorded yet.</td></tr>`); };
+  $("#q").oninput = draw; $("#stage").onchange = draw; draw();
+}
+
+/* ---------------- Logs ---------------- */
+async function viewLogs(v) {
+  const lines = await api("logs");
+  v.innerHTML = `<div class="card"><h3>Pipeline log (last ${lines.length} lines, secrets redacted)</h3><pre style="max-height:75vh">${esc(lines.join("\n")) || "Empty."}</pre></div>`;
+}
+
+const VIEWS = {overview: viewOverview, youtube: viewYoutube, jobs: viewJobs, team: viewTeam,
+               messages: viewMessages, ideas: viewIdeas, logs: viewLogs};
+
+$("#btn-reload").onclick = go;
+$("#btn-pause").onclick = async () => {
+  const paused = cache.overview && cache.overview.pipeline.paused;
+  try { await act(paused ? "resume" : "pause"); } catch (e) { alert(e.message); }
+  go();
+};
+window.addEventListener("hashchange", () => { const t = location.hash.slice(1); if (t && t !== tab && VIEWS[t]) { tab = t; go(); } });
+if (!VIEWS[tab]) tab = "overview";
+go();
+</script>
+</body>
+</html>

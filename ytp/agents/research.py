@@ -44,6 +44,7 @@ class ResearchAgent(LLMAgent):
     # ------------------------------------------------------------------ orchestration
     def run(self, job: Job, ctx: Ctx) -> Job:
         assert job.state == self.from_state
+        self.trace_to(job, ctx)
         http.CACHE_DIR = ctx.settings.root / "data" / "cache"
         existing = self.load_existing(job, ctx)
         if existing is not None:

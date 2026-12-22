@@ -271,8 +271,32 @@ def cmd_doctor(a):
     print("\nAll phase 1 checks passed." if ok else "\nFix the [!!] items above.")
 
 
+def cmd_dashboard(a):
+    from .dashboard.server import serve
+    serve(port=a.port, open_browser=not a.no_browser)
+
+
+def cmd_youtube(a):
+    s, _ = _ctx()
+    from .youtube.auth import NeedsLogin, login
+    try:
+        if a.action == "login":
+            print(login(s), "- token saved in secrets/ (never shown).")
+            print("next: python -m ytp youtube sync   (or the Sync button on the dashboard)")
+        else:
+            from .youtube.sync import sync
+            snap = sync(s)
+            ch = (snap.get("channel") or {}).get("snippet", {})
+            print(f"synced {ch.get('title', '?')}: {len(snap.get('videos') or [])} videos, "
+                  f"{len(snap.get('playlists') or [])} playlists")
+            for k, e in snap["errors"].items():
+                print(f"  note: {k}: {e}")
+    except NeedsLogin as e:
+        sys.exit(f"{e}. Run: python -m ytp youtube login")
+
+
 def main(argv=None):
-    p = argparse.ArgumentParser(prog="ytp", description="Faceless YouTube tutorial pipeline")
+    p = argparse.ArgumentParser(prog="ytp", description="MoonHeart YouTube pipeline")
     sub = p.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("run", help="advance every job as far as it can go")
     r.add_argument("--no-new", action="store_true", help="do not start a new research job")
@@ -299,6 +323,11 @@ def main(argv=None):
     sub.add_parser("pause").set_defaults(f=cmd_pause)
     sub.add_parser("resume").set_defaults(f=cmd_resume)
     sub.add_parser("doctor", help="check setup").set_defaults(f=cmd_doctor)
+    db_ = sub.add_parser("dashboard", help="open the local dashboard in your browser")
+    db_.add_argument("--port", type=int, default=8765); db_.add_argument("--no-browser", action="store_true")
+    db_.set_defaults(f=cmd_dashboard)
+    yt = sub.add_parser("youtube", help="connect to your channel (login) or pull fresh data (sync)")
+    yt.add_argument("action", choices=["login", "sync"]); yt.set_defaults(f=cmd_youtube)
     a = p.parse_args(argv)
     try:
         a.f(a)

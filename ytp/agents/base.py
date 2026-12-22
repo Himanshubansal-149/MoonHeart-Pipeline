@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -110,8 +111,35 @@ class LLMAgent:
             p.rename(p.with_suffix(".invalid.json"))
             return None
 
+    def trace_to(self, job: Job, ctx: Ctx) -> None:
+        """Record every LLM exchange of this run under jobs/<id>/trace/ for the dashboard."""
+        self._trace_dir = ctx.settings.job_dir(job.id) / "trace"
+
+    def _trace(self, kind: str, prompt: str, res: Any, attempt: int, error: str | None,
+               resume: str | None, tools: list[str]) -> None:
+        d: Path | None = getattr(self, "_trace_dir", None)
+        if d is None:
+            return
+        try:
+            d.mkdir(parents=True, exist_ok=True)
+            n = len(list(d.glob("*.json"))) + 1
+            raw = dict(getattr(res, "raw", None) or {})
+            raw.pop("result", None)  # the text is stored once, below
+            rec = {
+                "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                "agent": self.name, "kind": kind, "attempt": attempt,
+                "resumed_session": resume, "tools": tools,
+                "session_id": getattr(res, "session_id", None),
+                "valid": error is None, "validation_errors": error,
+                "prompt": prompt, "response": getattr(res, "text", ""), "meta": raw,
+            }
+            atomic_write(d / f"{n:03d}-{self.name}-{kind}.json", json.dumps(rec, indent=2, ensure_ascii=False))
+        except OSError:
+            pass  # tracing must never break the pipeline
+
     def run(self, job: Job, ctx: Ctx) -> Job:
         assert job.state == self.from_state, (job.state, self.from_state)
+        self.trace_to(job, ctx)
         existing = self.load_existing(job, ctx)
         if existing is not None:                      # idempotent resume: work already done
             return self._finish(job, existing, ctx, attempts=0)
@@ -133,20 +161,26 @@ class LLMAgent:
         tools = self.tools if tools is None else tools
         max_turns = max_turns or self.max_turns
         res = ctx.llm.run(prompt, tools=tools, max_turns=max_turns, resume=resume)
+        sent, sent_kind, sent_resume = prompt, schema.__name__, resume
         last_err: Exception | None = None
         for attempt in range(MAX_REPAIRS + 1):
             try:
-                return check(schema.model_validate(extract_json(res.text))), res.session_id, attempt + 1
+                out = check(schema.model_validate(extract_json(res.text)))
+                self._trace(sent_kind, sent, res, attempt + 1, None, sent_resume, tools)
+                return out, res.session_id, attempt + 1
             except (ValidationError, SemanticError, ValueError) as e:
                 last_err = e
+                self._trace(sent_kind, sent, res, attempt + 1, format_errors(e), sent_resume, tools)
                 if attempt == MAX_REPAIRS:
                     break
                 repair = ("Your JSON failed validation. Fix ONLY these problems and reply with the full corrected "
                           "JSON object, nothing else:\n" + format_errors(e))
                 if res.session_id:   # same session: keeps its research, costs far less usage
+                    sent, sent_kind, sent_resume = repair, "repair", res.session_id
                     res = ctx.llm.run(repair, tools=tools, max_turns=max_turns, resume=res.session_id)
                 else:
-                    res = ctx.llm.run(prompt + "\n\n" + repair, tools=tools, max_turns=max_turns)
+                    sent, sent_kind, sent_resume = prompt + "\n\n" + repair, "repair", None
+                    res = ctx.llm.run(sent, tools=tools, max_turns=max_turns)
         raise AgentFailed(f"{self.name}: output invalid after {MAX_REPAIRS} repairs:\n{format_errors(last_err)}")
 
     def _finish(self, job: Job, out: BaseModel, ctx: Ctx, attempts: int) -> Job:

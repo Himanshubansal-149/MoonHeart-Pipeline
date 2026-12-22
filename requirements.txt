@@ -2,3 +2,5 @@ pydantic>=2.7
 python-dotenv>=1.0
 pytest>=8
 pillow>=10
+google-auth-oauthlib>=1.2
+google-api-python-client>=2.130
