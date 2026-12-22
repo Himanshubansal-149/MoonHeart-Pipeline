@@ -26,11 +26,25 @@ def choice_file(root: Path) -> Path:
     return root / "data" / "voice_choice.json"
 
 
+# The owner's standing choice: a male narrator first; a female voice only if the male one fails a check.
+MALE = {"en": "am_michael", "hi": "hm_omega"}
+FEMALE = {"en": "af_heart", "hi": "hf_alpha"}
+
+
 def chosen(root: Path) -> dict:
+    """The main narrator voice per language (owner's pick if set, otherwise male)."""
     try:
-        return json.loads(choice_file(root).read_text(encoding="utf-8"))
+        picked = json.loads(choice_file(root).read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return {}
+        picked = {}
+    return {l: picked.get(l) or MALE[l] for l in ("en", "hi")}
+
+
+def voice_order(root: Path, lang: str) -> list[str]:
+    """Main voice, then the backup of the other gender."""
+    main = chosen(root)[lang]
+    backup = FEMALE[lang] if main.startswith(("am_", "bm_", "hm_")) else MALE[lang]
+    return [main] + ([backup] if backup != main else [])
 
 
 def choose(root: Path, lang: str, voice: str) -> dict:
@@ -83,10 +97,6 @@ class VoiceAgent(StepAgent):
         root = ctx.settings.root
         if tts.ENGINE is None and not tts.ready(root):
             return ["the voice model is not downloaded yet: python -m ytp voice setup"]
-        missing = [l for l in ("en", "hi") if l not in chosen(root)]
-        if missing:
-            return ["choose the narrator voice" + ("s" if len(missing) > 1 else "") + " on the dashboard "
-                    "(Agents → Narrator) after listening to the samples"]
         return []
 
     def _speak(self, root: Path, text: str, voice: str, lang: str, out: Path, speed: float) -> dict:
@@ -101,11 +111,27 @@ class VoiceAgent(StepAgent):
             lufs = audio.normalise(raw, out)
         return {**meta, "seconds": audio.duration(out), "lufs": round(lufs, 1), "speed": speed}
 
+    def _scene(self, root, jd, lang, voice, spoken, sid, en_meta, progress, progress_f) -> dict:
+        key = hashlib.sha1(f"{voice}|{spoken}".encode()).hexdigest()[:16]
+        out = jd / "audio" / lang / f"{sid}.wav"
+        done = progress.get(f"{lang}/{sid}")
+        if done and done.get("key") == key and out.exists():
+            return done
+        out.parent.mkdir(parents=True, exist_ok=True)
+        meta = self._speak(root, spoken, voice, lang, out, 1.0)
+        if lang == "hi" and meta["seconds"] > en_meta["seconds"] * 1.10:
+            speed = round(min(MAX_HI_SPEED, meta["seconds"] / en_meta["seconds"] * 1.02), 2)
+            meta = self._speak(root, spoken, voice, lang, out, speed)
+        row = {"file": f"audio/{lang}/{sid}.wav", "key": key, "voice": voice, **meta}
+        progress[f"{lang}/{sid}"] = row
+        atomic_write(progress_f, json.dumps(progress, indent=1))
+        return row
+
     def run(self, job: Job, ctx: Ctx) -> Job:
         root, jd = ctx.settings.root, ctx.settings.job_dir(job.id)
         run_id = ctx.db.start_run(job.id, self.name)
         try:
-            voices = chosen(root)
+            voices, fell_back = {}, []
             table = tts.pronunciation(root)
             sc = load_script(ctx, job)
             hi = {s["id"]: s["narration_hi"] for s in
@@ -115,28 +141,23 @@ class VoiceAgent(StepAgent):
                 progress = json.loads(progress_f.read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 progress = {}
-            rows = []
-            for s in sc.scenes:
-                row = {"id": s.id}
-                for lang, text in (("en", s.narration), ("hi", hi[s.id])):
-                    spoken = tts.speakable(text, lang, table)
-                    key = hashlib.sha1(f"{voices[lang]}|{spoken}".encode()).hexdigest()[:16]
-                    out = jd / "audio" / lang / f"{s.id}.wav"
-                    done = progress.get(f"{lang}/{s.id}")
-                    if done and done.get("key") == key and out.exists():
-                        row[lang] = done
-                        continue
-                    out.parent.mkdir(parents=True, exist_ok=True)
-                    meta = self._speak(root, spoken, voices[lang], lang, out, 1.0)
-                    if lang == "hi" and meta["seconds"] > row["en"]["seconds"] * 1.10:
-                        speed = round(min(MAX_HI_SPEED, meta["seconds"] / row["en"]["seconds"] * 1.02), 2)
-                        meta = self._speak(root, spoken, voices[lang], lang, out, speed)
-                    row[lang] = {"file": f"audio/{lang}/{s.id}.wav", "key": key, **meta}
-                    progress[f"{lang}/{s.id}"] = row[lang]
-                    atomic_write(progress_f, json.dumps(progress, indent=1))
-                rows.append(row)
+            rows = [{"id": s.id} for s in sc.scenes]
+            texts = {"en": {s.id: s.narration for s in sc.scenes}, "hi": hi}
+            for lang in ("en", "hi"):          # English first: Hindi timing is fitted to it
+                order = voice_order(root, lang)
+                for n, v in enumerate(order):
+                    try:
+                        for row in rows:
+                            row[lang] = self._scene(root, jd, lang, v, tts.speakable(texts[lang][row["id"]], lang, table),
+                                                    row["id"], row.get("en"), progress, progress_f)
+                        voices[lang] = v
+                        break
+                    except AgentFailed as e:  # one voice for the whole video: retry everything with the backup
+                        if n == len(order) - 1:
+                            raise
+                        fell_back.append(f"{lang}: {v} failed ({e}); used {order[n + 1]}")
             total = {l: round(sum(r[l]["seconds"] for r in rows), 1) for l in ("en", "hi")}
-            result = {"voices": voices, "target_lufs": audio.TARGET_LUFS, "scenes": rows, "total_seconds": total,
+            result = {"voices": voices, "fell_back_to_backup_voice": fell_back, "target_lufs": audio.TARGET_LUFS, "scenes": rows, "total_seconds": total,
                       "hindi_longer_than_english": [r["id"] for r in rows
                                                     if r["hi"]["seconds"] > r["en"]["seconds"] * 1.10]}
             merge_assets(jd, "voice", [{"kind": "narration", "lang": l, "voice": voices[l], **tts.LICENCE,

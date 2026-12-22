@@ -18,7 +18,7 @@ RELEASE = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-f
 LICENCE = {"name": "Kokoro-82M v1.0 (hexgrad) via kokoro-onnx", "licence": "Apache-2.0",
            "licence_url": "https://huggingface.co/hexgrad/Kokoro-82M", "commercial_use": True}
 LANG = {"en": "en-us", "hi": "hi"}
-CANDIDATES = {"en": ["af_heart", "am_michael", "bf_emma"], "hi": ["hf_alpha", "hf_beta", "hm_omega"]}
+CANDIDATES = {"en": ["am_michael", "af_heart", "bf_emma"], "hi": ["hm_omega", "hf_alpha", "hf_beta"]}
 VOICE_LABEL = {"af_heart": "Heart: warm US female", "am_michael": "Michael: calm US male",
                "bf_emma": "Emma: clear UK female", "hf_alpha": "Alpha: Hindi female", "hf_beta": "Beta: Hindi female",
                "hm_omega": "Omega: Hindi male"}

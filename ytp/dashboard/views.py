@@ -80,10 +80,6 @@ def _waiting(state: str, d: dict, s: Settings, reason: str | None, key: str = ""
         step = _production_step(s, key)
         if step is None:
             return "Voice-over and visuals ready — the Video editor is next (being built)", False
-        if step in ("localise", "voice"):
-            from ..agents.voice import chosen
-            if any(l not in chosen(s.root) for l in ("en", "hi")):
-                return "Waiting for you: choose the narrator voices (Agents → Narrator)", True
         return f"Next: {FRIENDLY[step][0]} — starts on the next run", False
     if state == "failed":
         return f"Stopped: {reason or 'an agent failed'}. Use Retry when you are ready.", True
@@ -519,9 +515,10 @@ def media(s: Settings, key: str) -> dict | None:
 
 
 def voices(s: Settings) -> dict:
-    from ..agents.voice import chosen, sample_dir
+    from ..agents.voice import chosen, sample_dir, voice_order
     from ..media import tts
-    return {"chosen": chosen(s.root), "model_ready": tts.ready(s.root),
+    return {"chosen": chosen(s.root), "backup": {l: (voice_order(s.root, l) + [None])[1] for l in ("en", "hi")},
+            "model_ready": tts.ready(s.root),
             "samples": [{"lang": lang, "voice": v, "label": tts.VOICE_LABEL.get(v, v),
                          "ready": (sample_dir(s.root) / f"{lang}-{v}.wav").exists()}
                         for lang, vs in tts.CANDIDATES.items() for v in vs]}

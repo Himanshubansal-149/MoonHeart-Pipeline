@@ -439,12 +439,12 @@ async function viewAgents(v) {
 }
 function voicePicker(vo) {
   const lang = {en: "English", hi: "Hindi"};
-  return `<h4>Choose the narrator's voice ${vo.chosen.en && vo.chosen.hi ? '<span class="pill good">chosen</span>' : '<span class="pill bad">waiting for you</span>'}</h4>
-    <div class="small muted">Listen to each 15-second sample, then choose one voice per language. You can change it any time; it applies to the next video.</div>
+  return `<h4>Narrator voices</h4>
+    <div class="small muted">A male voice narrates every video. The female voice is only the backup, used automatically if the male voice fails a sound check. Nothing to do here — listen if you like, or click “Use this” to change the main voice for the next video.</div>
     <div class="cols">${["en", "hi"].map(l => `<div><b>${lang[l]}</b>${vo.samples.filter(x => x.lang === l).map(x => `
       <div class="row" style="margin-top:6px"><span style="min-width:180px">${esc(x.label)}</span>
         ${x.ready ? `<audio controls preload="none" src="/api/voices/sample/${esc(l)}-${esc(x.voice)}.wav"></audio>` : '<span class="small muted">sample not made yet</span>'}
-        ${vo.chosen[l] === x.voice ? '<span class="pill good">chosen</span>' : `<button class="btn small voice-pick" data-lang="${esc(l)}" data-voice="${esc(x.voice)}">Choose</button>`}</div>`).join("")}</div>`).join("")}</div>`;
+        ${vo.chosen[l] === x.voice ? '<span class="pill good">main voice</span>' : vo.backup[l] === x.voice ? '<span class="pill plain">backup</span>' : `<button class="btn small ghost voice-pick" data-lang="${esc(l)}" data-voice="${esc(x.voice)}">Use this</button>`}</div>`).join("")}</div>`).join("")}</div>`;
 }
 function exchangeBlock(x, title) {
   return `<details><summary>${esc(title || x.step)} · ${esc(x.agent)} · ${x.accepted ? '<span class="pill good">accepted</span>' : '<span class="pill bad">sent back</span>'} <span class="small muted">${when(x.at)}${x.seconds ? " · took " + x.seconds + " s" : ""}</span></summary>

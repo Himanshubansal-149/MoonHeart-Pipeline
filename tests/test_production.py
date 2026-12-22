@@ -97,17 +97,33 @@ def shots(script: dict, bad_number=None) -> dict:
 
 
 def checked_job(settings, db):
+    """A job that just passed the fact-check (the voice engine is hidden meanwhile, so it stops there)."""
     s = script_output()
-    job, _, _ = full_script_run(settings, db, [s, verdicts(s)])
+    engine, tts.ENGINE = tts.ENGINE, None
+    try:
+        job, _, _ = full_script_run(settings, db, [s, verdicts(s)])
+    finally:
+        tts.ENGINE = engine
     assert job.state == State.CHECKED
     return job, s
 
 
-def test_waits_for_owner_voice_choice_before_anything(settings, db, studio):
+def test_male_voice_by_default_female_only_as_backup(settings, db, studio, no_editor):
+    fake, _ = studio
     job, s = checked_job(settings, db)
-    o, r = orch(settings, db, [])
-    rep = o.run(auto_new=False)
-    assert r.calls == [] and any("choose the narrator voices" in w for w in rep.waiting)
+    real = fake.create
+
+    def male_english_breaks(text, voice, speed, lang):          # the male English voice fails a check
+        a, sr = real(text, voice, speed, lang)
+        return (a * 0 if voice == "am_michael" and "Scene 2" in text else a), sr
+    fake.create = male_english_breaks
+    o, r = orch(settings, db, [hindi(s), shots(s)])
+    o.run(auto_new=False)
+    v = json.loads((settings.jobs_dir / job.id / "voice.json").read_text())
+    assert v["voices"] == {"en": "af_heart", "hi": "hm_omega"}                 # whole English track redone
+    assert {sc["en"]["voice"] for sc in v["scenes"]} == {"af_heart"}
+    assert {sc["hi"]["voice"] for sc in v["scenes"]} == {"hm_omega"}
+    assert "am_michael failed" in v["fell_back_to_backup_voice"][0]
 
 
 @pytest.fixture
@@ -220,9 +236,10 @@ def test_dashboard_shows_media_and_voice_samples(settings, db, studio):
     from ytp.dashboard import views
     job, s = checked_job(settings, db)
     vo = views.voices(settings)
-    assert len(vo["samples"]) == 6 and vo["chosen"] == {}
+    assert len(vo["samples"]) == 6 and vo["chosen"] == {"en": "am_michael", "hi": "hm_omega"}
+    assert vo["backup"] == {"en": "af_heart", "hi": "hf_alpha"}
     assert views.voice_sample_file(settings, "../../.env") is None
     with pytest.raises(ValueError):
         views.voice_choose(settings, {"lang": "en", "voice": "nobody"})
     nxt = next(p for p in views.projects(settings, db) if p["key"] == job.id)
-    assert nxt["needs_you"] and "narrator voices" in nxt["next"]
+    assert not nxt["needs_you"] and "Translator" in nxt["next"]                # nothing waits for the owner
