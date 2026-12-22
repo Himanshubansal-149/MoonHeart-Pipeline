@@ -62,6 +62,11 @@ def clean_env() -> dict[str, str]:
     return env
 
 
+# Windows: give console programs a hidden console. Without one, `claude -p` exits with code 129 when the
+# pipeline runs from the hourly scheduled task (windowless pythonw).
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+
 def find_claude(explicit: str | None = None) -> str | None:
     if explicit:
         return explicit if os.path.exists(explicit) or shutil.which(explicit) else None
@@ -79,7 +84,8 @@ class ClaudeRunner:
     def help_text(self) -> str:
         if self._help is None:
             p = subprocess.run([self.exe, "--help"], capture_output=True, text=True, encoding="utf-8",
-                               errors="replace", env=clean_env(), timeout=60)
+                               errors="replace", env=clean_env(), timeout=60,
+                               stdin=subprocess.DEVNULL, creationflags=NO_WINDOW)
             self._help = (p.stdout or "") + (p.stderr or "")
         return self._help
 
@@ -115,7 +121,8 @@ class ClaudeRunner:
         with tempfile.TemporaryDirectory(prefix="ytp-llm-") as cwd:
             try:
                 p = subprocess.run(cmd, input=prompt, capture_output=True, text=True, encoding="utf-8",
-                                   errors="replace", env=clean_env(), cwd=cwd, timeout=self.timeout_s)
+                                   errors="replace", env=clean_env(), cwd=cwd, timeout=self.timeout_s,
+                                   creationflags=NO_WINDOW)
             except subprocess.TimeoutExpired as e:
                 raise TransientLLMError(f"claude timed out after {self.timeout_s}s") from e
         return parse_output(p.stdout, p.stderr, p.returncode)

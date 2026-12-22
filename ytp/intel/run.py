@@ -44,7 +44,8 @@ def pull(root: Path, d: Path) -> str:
     """Copy the cloud's latest intel (branch intel-data) into data/intel. Needs git and the GitHub remote."""
     def git(*args, binary=False):
         return subprocess.run(["git", *args], cwd=root, capture_output=True, timeout=120,
-                              text=not binary, check=False)
+                              text=not binary, check=False, stdin=subprocess.DEVNULL,
+                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     f = git("fetch", "--quiet", "origin", BRANCH)
     if f.returncode != 0:
         msg = (f.stderr or "").strip().splitlines()

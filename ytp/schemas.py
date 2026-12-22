@@ -309,3 +309,92 @@ class FactcheckReport(FactcheckOutput):
     near_duplicate_of: str | None = None
     similarity: float = 0.0
     decided_by_code: list[str] = Field(default_factory=list)
+
+
+# ------------------------------------------------------------------ localisation (Hindi)
+class HindiScene(Strict):
+    id: str = Field(pattern=r"^s\d{2}$")
+    narration_hi: str = Field(min_length=10)
+
+
+class GlossaryEntry(Strict):
+    en: str = Field(min_length=1, max_length=60)
+    hi: str = Field(min_length=1, max_length=60)
+
+
+class LocaliseOutput(AgentEnvelope):
+    title_hi: str = Field(min_length=5, max_length=100)
+    scenes: list[HindiScene] = Field(min_length=4)
+    glossary: list[GlossaryEntry] = Field(default_factory=list, max_length=40)
+
+
+# ------------------------------------------------------------------ visuals (shot list)
+ShotKind = Literal["title_card", "big_number", "compare", "steps", "scale", "text", "image"]
+GENERATED_KINDS = {"title_card", "big_number", "compare", "steps", "scale", "text"}
+
+
+class Row(Strict):
+    label: str = Field(min_length=1, max_length=28)
+    value: str = Field(min_length=1, max_length=22, description="shown as written, e.g. '4.6 billion years'")
+    number: float | None = Field(default=None, gt=0, description="scale only: the plain number behind value")
+
+
+class Shot(Strict):
+    kind: ShotKind
+    seconds: float = Field(ge=1.5, le=30)
+    heading: str = Field(default="", max_length=60)
+    text: str = Field(default="", max_length=110)
+    number: str = Field(default="", max_length=14)
+    items: list[str] = Field(default_factory=list, max_length=5)
+    rows: list[Row] = Field(default_factory=list, max_length=5)
+    image_source: Literal["nasa", "commons"] | None = None
+    image_query: str = Field(default="", max_length=80)
+
+    @model_validator(mode="after")
+    def _fields_for_kind(self) -> "Shot":
+        k, need = self.kind, []
+        if k == "title_card" and not self.heading:
+            need.append("heading")
+        if k == "big_number" and not (self.number and self.text):
+            need.append("number and text (the label under the number)")
+        if k == "compare" and len(self.rows) != 2:
+            need.append("exactly 2 rows")
+        if k == "steps" and not 2 <= len(self.items) <= 5:
+            need.append("2-5 items")
+        if k == "steps" and any(len(i) > 50 for i in self.items):
+            need.append("items of at most 50 characters")
+        if k == "scale" and not (self.heading and 2 <= len(self.rows) <= 5 and all(r.number for r in self.rows)):
+            need.append("heading and 2-5 rows that each have a number")
+        if k == "text" and not self.text:
+            need.append("text")
+        if k == "image" and not (self.image_source and self.image_query and self.text):
+            need.append("image_source, image_query and text (a caption, also the fallback card)")
+        if need:
+            raise ValueError(f"{k} shot needs {', '.join(need)}")
+        return self
+
+
+class SceneShots(Strict):
+    id: str = Field(pattern=r"^s\d{2}$")
+    shots: list[Shot] = Field(min_length=1, max_length=8)
+
+
+class ThumbnailPlan(Strict):
+    texts: list[str] = Field(min_length=2, max_length=2, description="two different texts, max 4 words each")
+    image_source: Literal["nasa", "commons"]
+    image_query: str = Field(min_length=3, max_length=80)
+
+    @field_validator("texts")
+    @classmethod
+    def _short(cls, v: list[str]) -> list[str]:
+        for t in v:
+            if not 1 <= len(t.split()) <= 4 or len(t) > 28:
+                raise ValueError(f"thumbnail text must be 1-4 words and at most 28 characters: {t!r}")
+        if v[0].strip().lower() == v[1].strip().lower():
+            raise ValueError("the two thumbnail texts must differ")
+        return v
+
+
+class ShotListOutput(AgentEnvelope):
+    scenes: list[SceneShots] = Field(min_length=4)
+    thumbnail: ThumbnailPlan

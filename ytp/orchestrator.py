@@ -127,6 +127,7 @@ class Orchestrator:
                     log.info("job %s -> %s", job.id, job.state.value)
                     progressed = True
                 except UsageLimitReached as e:
+                    self.db.close_open_runs(job.id, "limit", "Claude usage limit")
                     until = e.reset_epoch or (time.time() + 3600)
                     self.s.limit_file.write_text(str(until))
                     log.warning("usage limit reached during %s on %s", agent.name, job.id)
@@ -134,9 +135,11 @@ class Orchestrator:
                                    f"Run again after {datetime.fromtimestamp(until):%Y-%m-%d %H:%M}.")
                     return rep
                 except TransientLLMError as e:
+                    self.db.close_open_runs(job.id, "error", str(e))
                     log.warning("transient error on %s/%s: %s", job.id, agent.name, e)
                     rep.waiting.append(f"{job.id}: temporary Claude error, will retry on next run")
                 except (AgentFailed, LLMError) as e:
+                    self.db.close_open_runs(job.id, "failed", str(e))
                     log.error("job %s failed in %s: %s", job.id, agent.name, e)
                     self.db.transition(job.id, job.state, State.FAILED, actor=agent.name, reason=str(e)[:2000])
                     rep.failed.append(f"{job.id}: {agent.name} failed: {str(e)[:300]}")

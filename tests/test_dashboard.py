@@ -58,9 +58,9 @@ def test_job_file_cannot_escape_the_job_folder(settings, db):
         assert data.job_file(settings, job.id, evil) is None
 
 
-def test_team_lists_all_nine_agents(settings, db):
+def test_team_lists_all_ten_agents(settings, db):
     team = data.team(settings, db)
-    assert [a["name"] for a in team][:2] == ["research", "script"] and len(team) == 9
+    assert [a["name"] for a in team][:2] == ["research", "script"] and len(team) == 10
     assert "script" in next(a for a in team if a["name"] == "factcheck")["independent_of"]
 
 
@@ -157,7 +157,8 @@ def test_home_speaks_plainly(server):
     names = [a["name"] for a in h["agents"]]
     assert names[:3] == ["Market scanner", "Researcher", "Writer"]
     assert next(a for a in h["agents"] if a["name"] == "Fact-checker")["status"] == "off"   # phase 1
-    assert next(a for a in h["agents"] if a["name"] == "Narrator")["status"] == "planned"
+    assert next(a for a in h["agents"] if a["name"] == "Narrator")["status"] == "off"   # built, phase 2
+    assert next(a for a in h["agents"] if a["name"] == "Video editor")["status"] == "planned"
     assert h["market"]["coverage"]["videos"] == 8          # seeded market scan
 
 

@@ -422,7 +422,7 @@ function trafficName(k) {
 
 /* ---------------- Agents ---------------- */
 async function viewAgents(v) {
-  const list = await api("agents");
+  const [list, vo] = await Promise.all([api("agents"), api("voices")]);
   v.innerHTML = `<p class="muted">The team, in order. Each agent takes the previous one's work, does its own job, and leaves notes for the others.</p>
   ${list.map(a => `<div class="card" style="margin-bottom:12px">
     <div class="row"><b style="font-size:16px">${esc(a.name)}</b>${statusPill(a.status)}<span class="small muted">${a.last_at ? ago(a.last_at) : ""}</span></div>
@@ -431,14 +431,42 @@ async function viewAgents(v) {
       <tr><td class="muted">Gives out</td><td>${esc(a.gives_out)}</td></tr>
       ${a.runs != null ? `<tr><td class="muted">Track record</td><td>${num(a.runs)} runs · ${num(a.ok)} finished · ${num(a.failed)} failed · ${num(a.messages_sent)} notes sent · ${num(a.messages_received)} received</td></tr>` : ""}
       ${a.kept_apart_from.length ? `<tr><td class="muted">Kept independent of</td><td>${esc(a.kept_apart_from.join(", "))} <span class="small muted">(so it checks with fresh eyes)</span></td></tr>` : ""}</table>
+    ${a.name === "Narrator" ? voicePicker(vo) : ""}
     ${a.latest_exchange ? exchangeBlock(a.latest_exchange, "Its latest work") : ""}
     ${a.instructions ? `<details><summary>Its instructions</summary><pre>${esc(a.instructions)}</pre></details>` : ""}
   </div>`).join("")}`;
+  v.querySelectorAll("button.voice-pick").forEach(b => b.onclick = () => doAct(b, "voice/choose", {lang: b.dataset.lang, voice: b.dataset.voice}, "Saving…"));
+}
+function voicePicker(vo) {
+  const lang = {en: "English", hi: "Hindi"};
+  return `<h4>Choose the narrator's voice ${vo.chosen.en && vo.chosen.hi ? '<span class="pill good">chosen</span>' : '<span class="pill bad">waiting for you</span>'}</h4>
+    <div class="small muted">Listen to each 15-second sample, then choose one voice per language. You can change it any time; it applies to the next video.</div>
+    <div class="cols">${["en", "hi"].map(l => `<div><b>${lang[l]}</b>${vo.samples.filter(x => x.lang === l).map(x => `
+      <div class="row" style="margin-top:6px"><span style="min-width:180px">${esc(x.label)}</span>
+        ${x.ready ? `<audio controls preload="none" src="/api/voices/sample/${esc(l)}-${esc(x.voice)}.wav"></audio>` : '<span class="small muted">sample not made yet</span>'}
+        ${vo.chosen[l] === x.voice ? '<span class="pill good">chosen</span>' : `<button class="btn small voice-pick" data-lang="${esc(l)}" data-voice="${esc(x.voice)}">Choose</button>`}</div>`).join("")}</div>`).join("")}</div>`;
 }
 function exchangeBlock(x, title) {
   return `<details><summary>${esc(title || x.step)} · ${esc(x.agent)} · ${x.accepted ? '<span class="pill good">accepted</span>' : '<span class="pill bad">sent back</span>'} <span class="small muted">${when(x.at)}${x.seconds ? " · took " + x.seconds + " s" : ""}</span></summary>
     ${x.why_sent_back ? `<div class="err small"><b>Why the code sent it back:</b> ${esc(x.why_sent_back)}</div>` : ""}
     <h4>What it was asked</h4><pre>${esc(x.asked)}</pre><h4>What it answered</h4><pre>${esc(pretty(x.answered))}</pre></details>`;
+}
+function jobFile(key, path) { return `/api/jobs/${encodeURIComponent(key)}/file?path=${encodeURIComponent(path)}`; }
+function mediaBlock(key, m) {
+  const vis = m.visuals, vo = m.voice, hi = Object.fromEntries((m.hindi || []).map(x => [x.id, x.text]));
+  const scenes = vis ? vis.scenes : (vo ? vo.scenes.map(s => ({id: s.id, shots: []})) : (m.hindi || []).map(x => ({id: x.id, shots: []})));
+  const voById = vo ? Object.fromEntries(vo.scenes.map(s => [s.id, s])) : {};
+  return `<h2>Voice-over and visuals ${vo ? `<span class="muted">· English ${Math.round(vo.total_seconds.en)} s · Hindi ${Math.round(vo.total_seconds.hi)} s</span>` : ""}</h2>
+  ${vis && vis.thumbnails ? `<div class="card"><b>Thumbnails</b> <span class="small muted">· 2 versions to test</span><div class="row" style="margin-top:8px">${vis.thumbnails.map(t => `<figure style="margin:0"><img src="${jobFile(key, t.file)}" style="width:320px;border-radius:8px" alt="${esc(t.text)}"><figcaption class="small muted">“${esc(t.text)}” · ${Math.round(t.bytes / 1024)} KB</figcaption></figure>`).join("")}</div></div>` : ""}
+  ${m.hindi_title ? `<p><span class="muted">Hindi title:</span> ${esc(m.hindi_title)}</p>` : ""}
+  ${scenes.map((s, i) => `<details ${i < 2 ? "open" : ""}><summary><b>Scene ${i + 1}</b> ${voById[s.id] ? `<span class="small muted">· ${voById[s.id].en.seconds} s English · ${voById[s.id].hi.seconds} s Hindi</span>` : ""}</summary>
+    ${voById[s.id] ? `<div class="row"><span class="small muted">English</span><audio controls preload="none" src="${jobFile(key, voById[s.id].en.file)}"></audio>
+      <span class="small muted">Hindi</span><audio controls preload="none" src="${jobFile(key, voById[s.id].hi.file)}"></audio></div>` : ""}
+    ${hi[s.id] ? `<p class="small"><span class="muted">Hindi:</span> ${esc(hi[s.id])}</p>` : ""}
+    ${s.shots.length ? `<div class="row">${s.shots.map(sh => `<figure style="margin:0"><img src="${jobFile(key, sh.file)}" style="width:240px;border-radius:6px" loading="lazy" alt="">
+      <figcaption class="small muted">${esc(sh.kind.replace("_", " "))} · ${sh.seconds} s${sh.licence ? ` · ${esc(sh.licence)}` : ""}</figcaption></figure>`).join("")}</div>` : ""}</details>`).join("")}
+  ${vis && vis.description_credits.length ? `<div class="card small"><b>Credits for the description</b><br>${vis.description_credits.map(esc).join("<br>")}</div>` : ""}
+  ${vis && vis.fallbacks.length ? `<div class="note small">${vis.fallbacks.map(esc).join("<br>")}</div>` : ""}`;
 }
 function pretty(s) { try { return JSON.stringify(JSON.parse(s), null, 2); } catch (_) { return s; } }
 
@@ -484,6 +512,7 @@ async function viewVideos(v) {
   ${p.script ? `<h2>The script <span class="muted">· ${num(p.script.words)} words, about ${p.script.minutes} minutes</span></h2>
     <div class="card"><p><span class="muted">Title options:</span> ${p.script.titles.map(esc).join(" · ")}</p>
     ${p.script.scenes.map((s, i) => `<div class="msg"><div class="who">Scene ${i + 1} · on screen: ${esc(s.visual)}</div>${esc(s.narration)}</div>`).join("")}</div>` : ""}
+  ${p.media ? mediaBlock(p.key, p.media) : ""}
   <h2>What happened so far</h2><div class="card">${p.timeline.map(t => `<div class="msg"><div class="who">${when(t.at)} · ${esc(t.by)}</div><b>${esc(t.what)}</b>${t.note ? `<div class="small muted">${esc(t.note)}</div>` : ""}</div>`).join("") || '<p class="empty">Just started.</p>'}</div>
   <h2>Notes between agents on this video</h2><div class="card">${messageList(p.conversation)}</div>
   <h2>Every question and answer <span class="muted">· what each agent was asked and what it replied</span></h2>

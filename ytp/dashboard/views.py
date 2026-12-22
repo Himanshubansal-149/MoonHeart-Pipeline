@@ -18,6 +18,7 @@ FRIENDLY = {
     "research": ("Researcher", "Finds the 10 best topics using real demand data"),
     "script": ("Writer", "Writes the English script for the topic you pick"),
     "factcheck": ("Fact-checker", "Checks every claim, number and source on its own"),
+    "localise": ("Translator", "Turns the checked script into natural spoken Hindi"),
     "voice": ("Narrator", "Records the English and Hindi voice-over"),
     "visuals": ("Visual designer", "Makes the diagrams, animations and thumbnail"),
     "editor": ("Video editor", "Puts voice, visuals and captions together into the video"),
@@ -25,7 +26,7 @@ FRIENDLY = {
     "publisher": ("Publisher", "Uploads the video privately once you approve it"),
     "analytics": ("Analyst", "Measures each video at 2, 7 and 28 days and teaches the team"),
 }
-PHASE_OF = {"research": 1, "script": 1, "factcheck": 2, "voice": 2, "visuals": 2, "editor": 2,
+PHASE_OF = {"research": 1, "script": 1, "factcheck": 2, "localise": 2, "voice": 2, "visuals": 2, "editor": 2,
             "qa": 3, "publisher": 3, "analytics": 4}
 STAGES = [("topic", "Finding topics"), ("researched", "Topic chosen"), ("scripted", "Script written"),
           ("checked", "Facts checked"), ("rendered", "Video made"), ("qa_passed", "Quality passed"),
@@ -49,12 +50,12 @@ def _data(row) -> dict:
 
 def built_agents() -> set[str]:
     from ..agents import PHASE_AGENTS
-    return {cls.name for classes in PHASE_AGENTS.values() for cls in classes}
+    return {n for classes in PHASE_AGENTS.values() for cls in classes for n in (*getattr(cls, "members", ()), cls.name)}
 
 
 def active_agents(s: Settings) -> set[str]:
     from ..agents import agents_for_phase
-    return {a.name for a in agents_for_phase(s.phase).values()}
+    return {n for a in agents_for_phase(s.phase).values() for n in (*getattr(a, "members", ()), a.name)}
 
 
 def _project_title(job: dict, d: dict) -> str:
@@ -64,9 +65,26 @@ def _project_title(job: dict, d: dict) -> str:
     return f"New video — choosing a topic (started {when})"
 
 
-def _waiting(state: str, d: dict, s: Settings, reason: str | None) -> tuple[str, bool]:
+def _production_step(s: Settings, key: str) -> str | None:
+    jd = s.jobs_dir / key
+    for name, f in (("localise", "script_hi.json"), ("voice", "voice.json"), ("visuals", "visuals.json")):
+        if not (jd / f).exists():
+            return name
+    return None
+
+
+def _waiting(state: str, d: dict, s: Settings, reason: str | None, key: str = "") -> tuple[str, bool]:
     """(what happens next, is it waiting for the owner?)"""
     built = built_agents()
+    if state == "checked" and "voice" in active_agents(s):
+        step = _production_step(s, key)
+        if step is None:
+            return "Voice-over and visuals ready — the Video editor is next (being built)", False
+        if step in ("localise", "voice"):
+            from ..agents.voice import chosen
+            if any(l not in chosen(s.root) for l in ("en", "hi")):
+                return "Waiting for you: choose the narrator voices (Agents → Narrator)", True
+        return f"Next: {FRIENDLY[step][0]} — starts on the next run", False
     if state == "failed":
         return f"Stopped: {reason or 'an agent failed'}. Use Retry when you are ready.", True
     if state == "rejected":
@@ -93,7 +111,7 @@ def projects(s: Settings, db: DB) -> list[dict]:
         d = _data(r)
         state = r["state"]
         stage = STAGE_INDEX.get(r["prev_state"] if state in ("failed", "rejected") else state, 0)
-        nxt, needs_you = _waiting(state, d, s, r["reason"])
+        nxt, needs_you = _waiting(state, d, s, r["reason"], r["id"])
         running = db.conn.execute("SELECT agent FROM agent_runs WHERE job_id=? AND status='running' "
                                   "AND ended_at IS NULL ORDER BY id DESC LIMIT 1", (r["id"],)).fetchone()
         if running:
@@ -176,7 +194,7 @@ def project(s: Settings, db: DB, key: str) -> dict | None:
             "timeline": timeline, "topics": _topics(s, key), "script": _script(s, key),
             "topic_intel": istore.read_json(s.jobs_dir / key / "topic_intel.json"),
             "avoided": [a["title"] for a in __import__("ytp.learning", fromlist=["avoid_list"]).avoid_list(s)],
-            "conversation": conversation(db, key), "exchanges": exchanges(s, key)}
+            "conversation": conversation(db, key), "exchanges": exchanges(s, key), "media": media(s, key)}
 
 
 def conversation(db: DB, job_id: str | None = None, limit: int = 300) -> list[dict]:
@@ -485,3 +503,37 @@ def autopilot_tick_now(s: Settings) -> str:
     subprocess.Popen([sys.executable, "-m", "ytp", "autopilot", "tick"], cwd=s.root, stdout=log, stderr=log,
                      stdin=subprocess.DEVNULL, creationflags=flags)
     return "autopilot started a check; this page updates as it works"
+
+
+# ---------------------------------------------------------------- narrator and visual designer
+def media(s: Settings, key: str) -> dict | None:
+    jd = s.jobs_dir / key
+    voice, vis = istore.read_json(jd / "voice.json"), istore.read_json(jd / "visuals.json")
+    hi = istore.read_json(jd / "script_hi.json")
+    if not (voice or vis or hi):
+        return None
+    return {"voice": voice, "visuals": vis, "hindi_title": (hi or {}).get("title_hi"),
+            "hindi": [{"id": x["id"], "text": x["narration_hi"]} for x in (hi or {}).get("scenes", [])]}
+
+
+def voices(s: Settings) -> dict:
+    from ..agents.voice import chosen, sample_dir
+    from ..media import tts
+    return {"chosen": chosen(s.root), "model_ready": tts.ready(s.root),
+            "samples": [{"lang": lang, "voice": v, "label": tts.VOICE_LABEL.get(v, v),
+                         "ready": (sample_dir(s.root) / f"{lang}-{v}.wav").exists()}
+                        for lang, vs in tts.CANDIDATES.items() for v in vs]}
+
+
+def voice_choose(s: Settings, body: dict) -> str:
+    from ..agents.voice import choose
+    choose(s.root, str(body.get("lang")), str(body.get("voice")))
+    return "voice saved"
+
+
+def voice_sample_file(s: Settings, name: str):
+    from ..agents.voice import sample_dir
+    from ..media import tts
+    ok = {f"{l}-{v}.wav" for l, vs in tts.CANDIDATES.items() for v in vs}
+    p = sample_dir(s.root) / name
+    return p if name in ok and p.is_file() else None

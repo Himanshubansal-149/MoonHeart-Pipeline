@@ -199,6 +199,12 @@ class DB:
                 (now(), status, attempts, (detail or "")[:4000], run_id),
             )
 
+    def close_open_runs(self, job_id: str, status: str, detail: str = "") -> None:
+        """An agent stopped by an error, limit or crash must not look 'working' forever."""
+        with self.tx() as c:
+            c.execute("UPDATE agent_runs SET ended_at=?, status=?, detail=? WHERE job_id=? AND ended_at IS NULL",
+                      (now(), status, detail[:4000], job_id))
+
     # ---------------------------------------------------------------- messages
     def post_message(self, job_id: str | None, sender: str, recipient: str, kind: str, body: str) -> int:
         with self.tx() as c:

@@ -117,10 +117,14 @@ def make_handler(s: Settings):
                 route = parts[1:] or [""]
                 simple = {"home": lambda: views.home(s, db), "market": lambda: views.market(s),
                           "deepdives": lambda: views.deepdives(s), "autopilot": lambda: views.autopilot_view(s, db),
+                          "voices": lambda: views.voices(s),
                           "channel": lambda: views.channel(s), "agents": lambda: views.agents(s, db),
                           "projects": lambda: views.projects(s, db), "conversation": lambda: views.conversation(db)}
                 if len(route) == 1 and route[0] in simple:
                     return self._json(simple[route[0]]())
+                if len(route) == 3 and route[:2] == ["voices", "sample"]:
+                    p = views.voice_sample_file(s, route[2])
+                    return self._send(200, p.read_bytes(), "audio/wav") if p else self._json({"error": "no such sample"}, 404)
                 if len(route) == 2 and route[0] == "deepdives":
                     a = views.deepdive_get(s, route[1])
                     return self._json(a) if a else self._json({"error": "no such analysis"}, 404)
@@ -188,6 +192,8 @@ def make_handler(s: Settings):
                         return self._json({"error": str(e)}, 400)
                     finally:
                         intel_lock.release()
+                if route == "api/voice/choose":
+                    return self._json({"result": views.voice_choose(s, body)})
                 if route == "api/autopilot":
                     return self._json({"result": views.autopilot_save(s, body)})
                 if route == "api/autopilot/tick":

@@ -276,6 +276,28 @@ def cmd_dashboard(a):
     serve(port=a.port, open_browser=not a.no_browser)
 
 
+def cmd_voice(a):
+    from .agents import voice
+    from .media import audio, tts
+    s = load_settings()
+    if a.action == "setup":
+        print(tts.setup(s.root)); print("audio tools:", audio.ffmpeg() and "ready")
+    elif a.action == "samples":
+        for x in voice.make_samples(s.root, force=a.force):
+            print(f" {x['lang']}  {x['voice']:<11} {x['label']}")
+        print("Listen on the dashboard (Agents > Narrator) and choose one voice per language.")
+    elif a.action == "choose":
+        if not (a.lang and a.voice):
+            sys.exit("usage: python -m ytp voice choose --lang en --voice af_heart")
+        print(voice.choose(s.root, a.lang, a.voice))
+    print("chosen:", voice.chosen(s.root) or "none yet")
+
+
+def cmd_visuals(a):
+    from .media import cards
+    print(cards.font_setup(load_settings().root))
+
+
 def cmd_autopilot(a):
     from . import autopilot as ap
     s, db = _ctx()
@@ -387,6 +409,15 @@ def main(argv=None):
     db_ = sub.add_parser("dashboard", help="open the local dashboard in your browser")
     db_.add_argument("--port", type=int, default=8765); db_.add_argument("--no-browser", action="store_true")
     db_.set_defaults(f=cmd_dashboard)
+    vo = sub.add_parser("voice", help="narrator: setup model, make samples, choose voices")
+    vo.add_argument("action", choices=["setup", "samples", "choose", "status"])
+    vo.add_argument("--lang", choices=["en", "hi"])
+    vo.add_argument("--voice")
+    vo.add_argument("--force", action="store_true")
+    vo.set_defaults(f=cmd_voice)
+    vi = sub.add_parser("visuals", help="visual designer: download the card font")
+    vi.add_argument("action", choices=["setup"])
+    vi.set_defaults(f=cmd_visuals)
     apx = sub.add_parser("autopilot", help="hourly automation: on/off, tick now, install the hourly task")
     apx.add_argument("action", choices=["on", "off", "tick", "install", "uninstall", "status"])
     apx.add_argument("--focus", help="category to stay in, e.g. space ('' = any)")

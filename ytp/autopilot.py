@@ -121,15 +121,17 @@ def started_this_week(db: DB) -> int:
     return sum(1 for j in db.list_jobs() if j.created_at >= cutoff and j.state != State.REJECTED)
 
 
-def busy_job(s: Settings, db: DB) -> str | None:
-    """A job an active agent can still work on (so a new one should wait)."""
+def busy_job(s: Settings, db: DB, ctx=None) -> str | None:
+    """A job an active agent can still work on (so a new one should wait). A job parked until an agent
+    that is not built yet (e.g. the video editor) does not hold up the next video."""
     from .agents import agents_for_phase
     active = agents_for_phase(s.phase)
     for j in db.list_jobs():
-        if j.state in (State.MEASURED, State.REJECTED, State.FAILED):
+        if j.state in (State.MEASURED, State.REJECTED, State.FAILED) or j.state not in active:
             continue
-        if j.state in active:
-            return j.id
+        if ctx is not None and any("next agent to be built" in b for b in active[j.state].blockers(j, ctx)):
+            continue
+        return j.id
     return None
 
 
@@ -194,7 +196,7 @@ def tick(s: Settings, db: DB, runner=None) -> dict:
                 return entry
             runner = ClaudeRunner(exe, model=s.claude_model, timeout_s=s.llm_timeout_s)
         orch = Orchestrator(s, db, runner)
-        busy = busy_job(s, db)
+        busy = busy_job(s, db, orch.ctx)
         n = started_this_week(db)
         if orch.limited_until() is not None:
             entry["did"].append("Claude usage limit: waiting for it to reset")
@@ -238,7 +240,7 @@ def install(s: Settings) -> str:
         "-Description 'MoonHeart pipeline: hourly autopilot tick' -Force | Out-Null; 'ok'"
     )
     r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps],
-                       capture_output=True, text=True, timeout=60)
+                       capture_output=True, text=True, timeout=60, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     if r.returncode != 0 or "ok" not in r.stdout:
         raise RuntimeError((r.stderr or r.stdout).strip()[-400:])
     return f"installed: '{TASK_NAME}' runs every hour"
@@ -247,7 +249,7 @@ def install(s: Settings) -> str:
 def uninstall() -> str:
     r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command",
                         f"Unregister-ScheduledTask -TaskName '{TASK_NAME}' -Confirm:$false; 'ok'"],
-                       capture_output=True, text=True, timeout=60)
+                       capture_output=True, text=True, timeout=60, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     return "removed" if "ok" in r.stdout else (r.stderr or "not installed").strip()[-300:]
 
 
@@ -256,5 +258,5 @@ def installed() -> bool:
         return False
     r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command",
                         f"if (Get-ScheduledTask -TaskName '{TASK_NAME}' -ErrorAction SilentlyContinue) {{ 'yes' }}"],
-                       capture_output=True, text=True, timeout=30)
+                       capture_output=True, text=True, timeout=30, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     return "yes" in r.stdout

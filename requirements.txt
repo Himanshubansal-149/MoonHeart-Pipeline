@@ -4,3 +4,7 @@ pytest>=8
 pillow>=10
 google-auth-oauthlib>=1.2
 google-api-python-client>=2.130
+kokoro-onnx>=0.4
+soundfile>=0.12
+imageio-ffmpeg>=0.5
+numpy>=1.26
