@@ -70,7 +70,7 @@ def _production_step(s: Settings, key: str) -> str | None:
     for name, f in (("localise", "script_hi.json"), ("voice", "voice.json"), ("visuals", "visuals.json")):
         if not (jd / f).exists():
             return name
-    return None
+    return "editor"
 
 
 def _waiting(state: str, d: dict, s: Settings, reason: str | None, key: str = "") -> tuple[str, bool]:
@@ -93,6 +93,8 @@ def _waiting(state: str, d: dict, s: Settings, reason: str | None, key: str = ""
         return "Waiting for you: pick one of the 10 topics", True
     if state == "qa_passed":
         return "Waiting for you: watch and approve the video", True
+    if state == "rendered" and "qa" not in built:
+        return "Video made — watch it on this page. Next: Quality checker (being built — phase 3)", False
     if state == "measured":
         return "Finished — results feed the next videos", False
     agent = AGENT_FOR_STATE.get(state)
@@ -509,10 +511,10 @@ def autopilot_tick_now(s: Settings) -> str:
 def media(s: Settings, key: str) -> dict | None:
     jd = s.jobs_dir / key
     voice, vis = istore.read_json(jd / "voice.json"), istore.read_json(jd / "visuals.json")
-    hi = istore.read_json(jd / "script_hi.json")
+    hi, ren = istore.read_json(jd / "script_hi.json"), istore.read_json(jd / "render" / "render.json")
     if not (voice or vis or hi):
         return None
-    return {"voice": voice, "visuals": vis, "hindi_title": (hi or {}).get("title_hi"),
+    return {"voice": voice, "visuals": vis, "render": ren, "hindi_title": (hi or {}).get("title_hi"),
             "hindi": [{"id": x["id"], "text": x["narration_hi"]} for x in (hi or {}).get("scenes", [])]}
 
 

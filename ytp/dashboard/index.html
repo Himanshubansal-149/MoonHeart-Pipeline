@@ -456,7 +456,17 @@ function mediaBlock(key, m) {
   const vis = m.visuals, vo = m.voice, hi = Object.fromEntries((m.hindi || []).map(x => [x.id, x.text]));
   const scenes = vis ? vis.scenes : (vo ? vo.scenes.map(s => ({id: s.id, shots: []})) : (m.hindi || []).map(x => ({id: x.id, shots: []})));
   const voById = vo ? Object.fromEntries(vo.scenes.map(s => [s.id, s])) : {};
-  return `<h2>Voice-over and visuals ${vo ? `<span class="muted">· English ${Math.round(vo.total_seconds.en)} s · Hindi ${Math.round(vo.total_seconds.hi)} s</span>` : ""}</h2>
+  const rn = m.render;
+  const video = rn ? `<h2>The video <span class="muted">· ${Math.floor(rn.duration / 60)}:${String(Math.round(rn.duration % 60)).padStart(2, "0")} · ${esc(rn.size)}</span></h2>
+    <div class="card"><video controls preload="metadata" style="width:100%;max-width:960px;border-radius:8px;background:#000" src="${jobFile(key, rn.files.video)}"></video>
+    <div class="row small" style="margin-top:8px"><a href="${jobFile(key, rn.files.video)}" download="final.mp4">Download video</a> ·
+      <a href="${jobFile(key, rn.files.audio_hi)}" download="audio_hi.m4a">Hindi audio track</a> ·
+      <a href="${jobFile(key, rn.files.captions_en)}" download="captions_en.srt">English captions</a> ·
+      <a href="${jobFile(key, rn.files.captions_hi)}" download="captions_hi.srt">Hindi captions</a></div>
+    ${rn.chapters.length ? `<p class="small"><span class="muted">Chapters${rn.chapters_ok_for_youtube ? "" : " (YouTube needs 3+ chapters of 10 s or more; not used)"}:</span> ${rn.chapters.map(c => `${esc(c.timestamp)} ${esc(c.title)}`).join(" · ")}</p>` : ""}
+    ${rn.stretched_hindi.length ? `<p class="small muted">Hindi sped up slightly to fit in ${rn.stretched_hindi.length} scene(s).</p>` : ""}
+    ${rn.music ? `<p class="small muted">Music: ${esc(rn.music.file)}</p>` : ""}</div>` : "";
+  return video + `<h2>Voice-over and visuals ${vo ? `<span class="muted">· English ${Math.round(vo.total_seconds.en)} s · Hindi ${Math.round(vo.total_seconds.hi)} s</span>` : ""}</h2>
   ${vis && vis.thumbnails ? `<div class="card"><b>Thumbnails</b> <span class="small muted">· 2 versions to test</span><div class="row" style="margin-top:8px">${vis.thumbnails.map(t => `<figure style="margin:0"><img src="${jobFile(key, t.file)}" style="width:320px;border-radius:8px" alt="${esc(t.text)}"><figcaption class="small muted">“${esc(t.text)}” · ${Math.round(t.bytes / 1024)} KB</figcaption></figure>`).join("")}</div></div>` : ""}
   ${m.hindi_title ? `<p><span class="muted">Hindi title:</span> ${esc(m.hindi_title)}</p>` : ""}
   ${scenes.map((s, i) => `<details ${i < 2 ? "open" : ""}><summary><b>Scene ${i + 1}</b> ${voById[s.id] ? `<span class="small muted">· ${voById[s.id].en.seconds} s English · ${voById[s.id].hi.seconds} s Hindi</span>` : ""}</summary>

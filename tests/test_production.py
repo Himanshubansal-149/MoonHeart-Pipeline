@@ -19,21 +19,27 @@ FONT = Path(__file__).resolve().parents[1] / "data" / "fonts" / "Inter.ttf"
 pytestmark = pytest.mark.skipif(not FONT.exists(), reason="card font not downloaded (python -m ytp visuals setup)")
 
 
+WPS = 10   # fast fake speech keeps test videos about a minute long
+
+
 class FakeVoice:
-    """Sine 'speech': 2.5 words/s in English; Hindi comes out 30% longer at normal speed."""
+    """Sine 'speech' with short pauses between sentences; Hindi comes out 30% longer at normal speed."""
     def __init__(self):
         self.calls = []
 
     def create(self, text, voice, speed, lang):
         self.calls.append((lang, voice, speed, text))
-        secs = len(text.split()) / 2.5 * (1.3 if lang == "hi" else 1.0) / speed
+        secs = len(text.split()) / WPS * (1.3 if lang == "hi" else 1.0) / speed
         t = np.arange(int(secs * 24000)) / 24000
-        return (0.3 * np.sin(2 * np.pi * 220 * t)).astype(np.float32), 24000
+        a = (0.3 * np.sin(2 * np.pi * 220 * t)).astype(np.float32)
+        a[int(len(a) * 0.4): int(len(a) * 0.4) + 6000] = 0        # a pause, like between sentences
+        return a, 24000
 
 
 @pytest.fixture
 def studio(settings, monkeypatch):
     phase2(settings)
+    monkeypatch.setattr(audio, "WORDS_PER_SECOND", {"en": WPS, "hi": WPS})
     (settings.root / "data" / "fonts").mkdir(parents=True, exist_ok=True)
     shutil.copy(FONT, settings.root / "data" / "fonts" / "Inter.ttf")
     fake = FakeVoice()
@@ -51,7 +57,9 @@ def studio(settings, monkeypatch):
     def quick_normalise(raw, out, sr_out=48000):     # the real FFmpeg pass is tested once, below
         import soundfile as sf
         a, sr = sf.read(str(raw), dtype="float32")
-        sf.write(str(out), a, sr, subtype="PCM_16")
+        n = int(len(a) * sr_out / sr)                  # same output rate as the real FFmpeg pass
+        a = np.interp(np.arange(n) * sr / sr_out, np.arange(len(a)), a).astype(np.float32)
+        sf.write(str(out), a, sr_out, subtype="PCM_16")
         return -14.2
     monkeypatch.setattr(audio, "normalise", quick_normalise)
     return fake, found
@@ -72,8 +80,9 @@ def hindi(script: dict, break_numbers=False) -> dict:
 def shots(script: dict, bad_number=None) -> dict:
     out = []
     for i, s in enumerate(script["scenes"]):
-        secs = round(len(s["narration"].split()) / 2.5, 1)
+        secs = round(len(s["narration"].split()) / WPS, 1)
         a, b = round(secs * 0.4, 1), round(secs * 0.3, 1)
+        a, b = max(a, 1.5), max(b, 1.5)
         sh = [{"kind": "title_card", "seconds": a, "heading": "How it works", "text": "a quick look"},
               {"kind": "image", "seconds": b, "image_source": "nasa", "image_query": f"galaxy {i}",
                "text": "A spiral galaxy"},
@@ -101,7 +110,13 @@ def test_waits_for_owner_voice_choice_before_anything(settings, db, studio):
     assert r.calls == [] and any("choose the narrator voices" in w for w in rep.waiting)
 
 
-def test_translate_narrate_and_design(settings, db, studio):
+@pytest.fixture
+def no_editor(monkeypatch):
+    from ytp.agents.editor import EditorAgent
+    monkeypatch.setattr(EditorAgent, "blockers", lambda self, job, ctx: ["video editor (tested separately)"])
+
+
+def test_translate_narrate_and_design(settings, db, studio, no_editor):
     fake, found = studio
     job, s = checked_job(settings, db)
     voice_agent.choose(settings.root, "en", "af_heart")
@@ -110,7 +125,7 @@ def test_translate_narrate_and_design(settings, db, studio):
     rep = o.run(auto_new=False)
     jd = settings.jobs_dir / job.id
     assert db.get_job(job.id).state == State.CHECKED
-    assert any("voice-over and visuals are ready" in w for w in rep.waiting)
+    assert any("video editor (tested separately)" in w for w in rep.waiting)
     assert [x.split(": ")[1].split(" ")[0] for x in rep.progressed] == ["localise", "voice", "visuals"]
     # translator: verified script only, no tools
     assert r.calls[0]["tools"] == [] and "FACT-CHECKED" in r.calls[0]["prompt"]
@@ -142,7 +157,7 @@ def test_translate_narrate_and_design(settings, db, studio):
     assert r2.calls == []
 
 
-def test_translation_must_keep_numbers(settings, db, studio):
+def test_translation_must_keep_numbers(settings, db, studio, no_editor):
     job, s = checked_job(settings, db)
     voice_agent.choose(settings.root, "en", "af_heart")
     voice_agent.choose(settings.root, "hi", "hf_alpha")
@@ -152,7 +167,7 @@ def test_translation_must_keep_numbers(settings, db, studio):
     assert (settings.jobs_dir / job.id / "visuals.json").exists()
 
 
-def test_cards_cannot_show_numbers_the_narration_does_not_say(settings, db, studio):
+def test_cards_cannot_show_numbers_the_narration_does_not_say(settings, db, studio, no_editor):
     job, s = checked_job(settings, db)
     voice_agent.choose(settings.root, "en", "af_heart")
     voice_agent.choose(settings.root, "hi", "hf_alpha")

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import mimetypes
+import re
 import threading
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -39,6 +40,46 @@ def make_handler(s: Settings):
         def _local(self) -> bool:
             host = (self.headers.get("Host") or "").rsplit(":", 1)[0].strip("[]")
             return host in LOCAL_HOSTS
+
+        def _send_file(self, p, ctype: str) -> None:
+            """Stream a file with HTTP Range support, so the video player can seek in a long render."""
+            size = p.stat().st_size
+            start, end = 0, size - 1
+            rng = self.headers.get("Range", "")
+            m = re.match(r"bytes=(\d*)-(\d*)$", rng.strip())
+            if m and (m.group(1) or m.group(2)):
+                if m.group(1):
+                    start = int(m.group(1))
+                    end = min(int(m.group(2)), size - 1) if m.group(2) else size - 1
+                else:
+                    start = max(0, size - int(m.group(2)))
+                if start > end or start >= size:
+                    self.send_response(416)
+                    self.send_header("Content-Range", f"bytes */{size}")
+                    self.end_headers()
+                    return
+                self.send_response(206)
+                self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+            else:
+                self.send_response(200)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("Content-Length", str(end - start + 1))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.end_headers()
+            with open(p, "rb") as f:
+                f.seek(start)
+                left = end - start + 1
+                while left > 0:
+                    chunk = f.read(min(1 << 20, left))
+                    if not chunk:
+                        break
+                    try:
+                        self.wfile.write(chunk)
+                    except (ConnectionError, OSError):
+                        return
+                    left -= len(chunk)
 
         def _send(self, code: int, body: bytes, ctype: str) -> None:
             self.send_response(code)
@@ -148,8 +189,7 @@ def make_handler(s: Settings):
                     p, is_text = hit
                     if is_text:
                         return self._send(200, p.read_bytes(), "text/plain; charset=utf-8")
-                    return self._send(200, p.read_bytes(),
-                                      mimetypes.guess_type(p.name)[0] or "application/octet-stream")
+                    return self._send_file(p, mimetypes.guess_type(p.name)[0] or "application/octet-stream")
                 if route == ["messages"]:
                     return self._json(data.messages(db))
                 if route == ["ideas"]:

@@ -158,7 +158,8 @@ def test_home_speaks_plainly(server):
     assert names[:3] == ["Market scanner", "Researcher", "Writer"]
     assert next(a for a in h["agents"] if a["name"] == "Fact-checker")["status"] == "off"   # phase 1
     assert next(a for a in h["agents"] if a["name"] == "Narrator")["status"] == "off"   # built, phase 2
-    assert next(a for a in h["agents"] if a["name"] == "Video editor")["status"] == "planned"
+    assert next(a for a in h["agents"] if a["name"] == "Video editor")["status"] == "off"
+    assert next(a for a in h["agents"] if a["name"] == "Quality checker")["status"] == "planned"
     assert h["market"]["coverage"]["videos"] == 8          # seeded market scan
 
 
@@ -195,3 +196,17 @@ def test_market_view_after_scan(server, settings, monkeypatch):
 def test_scan_now_without_key_says_so(server):
     status, r = post(server, "/api/intel/scan")
     assert status == 400 and "API key" in r["error"]
+
+
+def test_job_files_stream_with_ranges_for_the_video_player(server, settings, db):
+    job = db.list_jobs()[0]
+    f = settings.jobs_dir / job.id / "render" / "final.mp4"
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_bytes(bytes(range(256)) * 40)
+    path = f"/api/jobs/{job.id}/file?path=render/final.mp4"
+    code, body = req(server, "GET", path, {"Range": "bytes=10-19"})
+    assert code == 206 and body == bytes(range(10, 20))
+    code, body = req(server, "GET", path)
+    assert code == 200 and len(body) == 10240
+    assert req(server, "GET", path, {"Range": "bytes=99999-"})[0] == 416
+    assert req(server, "GET", f"/api/jobs/{job.id}/file?path=../../.env")[0] == 404
