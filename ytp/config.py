@@ -21,6 +21,7 @@ class Settings:
     claude_bin: str | None = None
     claude_model: str | None = None
     youtube_api_key: str | None = field(default=None, repr=False)
+    gemini_api_key: str | None = field(default=None, repr=False)
     channel_id: str | None = None
     llm_timeout_s: int = 1200
     secret_values: list[str] = field(default_factory=list, repr=False)
@@ -83,6 +84,7 @@ def load_settings(root: Path | None = None) -> Settings:
         # the cloud schedule has no .env: it passes these two as environment variables
         youtube_api_key=env.get("YOUTUBE_API_KEY") or os.environ.get("YOUTUBE_API_KEY") or None,
         channel_id=env.get("YTP_CHANNEL_ID") or os.environ.get("YTP_CHANNEL_ID") or None,
+        gemini_api_key=env.get("GEMINI_API_KEY") or None,
     )
     if s.youtube_api_key and s.youtube_api_key not in env.values():
         env["YOUTUBE_API_KEY"] = s.youtube_api_key      # so logs redact it too
