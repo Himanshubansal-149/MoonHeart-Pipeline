@@ -250,10 +250,20 @@ async function viewMarket(v) {
       <div class="spacer"></div><button class="btn ghost" id="b-pull">Get latest from cloud</button> <button class="btn" id="b-scan">Scan now</button></div>
     ${st && st.problem && !st.ok ? `<div class="err"><b>The last scan had a problem:</b> ${esc(st.problem)}</div>` : ""}
     ${!m.has_key ? `<div class="err">No YouTube API key is saved on this computer, so <b>Scan now</b> cannot run here.</div>` : ""}`;
+  const dds = await api("deepdives");
+  const ddSlug = decodeURIComponent(location.hash.split("/")[2] || "");
+  const dd = ddSlug ? await api("deepdives/" + encodeURIComponent(ddSlug)).catch(() => null) : null;
+  const analyse = `<h2>Analyse a topic on YouTube <span class="muted">· pulls up to 300 videos: tags, descriptions, titles, length, competition (about 600 of the 10,000 daily quota)</span></h2>
+    <div class="card"><div class="row"><input type="text" id="dd-topic" placeholder="e.g. how black holes form" style="flex:2">
+      <input type="text" id="dd-hi" placeholder="optional Hindi search, e.g. ब्लैक होल कैसे बनता है" style="flex:1.4">
+      <button class="btn" id="b-dd">Analyse</button></div>
+      ${dds.length ? `<div class="small muted" style="margin-top:8px">Earlier: ${dds.map(x => `<a href="#market/dd/${encodeURIComponent(x.slug)}">${esc(x.topic)}</a> (${num(x.videos)} videos, ${ago(x.at)})`).join(" · ")}</div>` : ""}
+    </div>${dd ? `<div class="card" style="margin-top:12px"><div class="row"><b style="font-size:16px">${esc(dd.topic)}</b><div class="spacer"></div><a href="#market" class="small">close</a></div>${deepDiveBlock(dd)}</div>` : ""}`;
   if (!r || r.empty) {
-    v.innerHTML = top + `<div class="note">No market data yet. Click <b>Scan now</b>, or wait for the cloud's 3-hourly scan and click <b>Get latest from cloud</b>.</div>`;
+    v.innerHTML = top + analyse + `<div class="note">No market data yet. Click <b>Scan now</b>, or wait for the cloud's 3-hourly scan and click <b>Get latest from cloud</b>.</div>`;
     return wireMarket();
   }
+  const topExtra = analyse;
   const c = r.coverage, f = r.format;
   const reasons = Object.entries(c.discarded_by_reason || {}).map(([k, n]) => `${num(n)} ${k}`).join(" · ");
   v.innerHTML = top + `
@@ -265,6 +275,7 @@ async function viewMarket(v) {
     <div class="card"><h3>Irrelevant videos thrown away</h3><div class="big">${num(c.discarded)}</div><div class="small muted">of ${num(c.videos_checked)} checked</div></div>
   </div>
   <details><summary class="small muted">Why videos were thrown away</summary><p class="small">${esc(reasons) || "–"}</p></details>
+  ${topExtra}
 
   <h2>What it recommends</h2>
   <div class="card">${r.recommendations.map(x => `<div class="rec" style="margin:8px 0"><div class="tag">${esc(x.kind)}</div><div><b>${esc(x.title)}</b><div class="small muted">${esc(x.detail)}</div></div></div>`).join("") || '<p class="empty">Not enough data yet.</p>'}</div>
@@ -279,7 +290,7 @@ async function viewMarket(v) {
   </table><div class="small muted">Click a row to see why.</div></div>
 
   <div class="cols" style="margin-top:14px">
-    <div class="card"><h3>Heating up (words in the best titles)</h3><div class="chips">${r.rising_keywords.map(k => `<span>${esc(k.keyword)}${k.new ? " · new" : ""}</span>`).join("") || '<p class="empty">Needs a few more scans.</p>'}</div></div>
+    <div class="card"><h3>Heating up (words in the best titles)</h3><div class="chips">${r.rising_keywords.map(k => `<span class="kw" style="cursor:pointer" title="Click to analyse">${esc(k.keyword)}${k.new ? " · new" : ""}</span>`).join("") || '<p class="empty">Needs a few more scans.</p>'}</div></div>
     <div class="card"><h3>English vs Hindi (typical views/day)</h3>${hbars([{label: "English", value: f.languages.en.median_vpd, sub: num(f.languages.en.videos) + " videos"}, {label: "Hindi", value: f.languages.hi.median_vpd, sub: num(f.languages.hi.videos) + " videos"}])}</div>
   </div>
 
@@ -309,6 +320,11 @@ async function viewMarket(v) {
   wireMarket();
 }
 function wireMarket() {
+  document.querySelectorAll(".kw").forEach(k => k.onclick = () => { $("#dd-topic").value = k.textContent.replace(" · new", ""); $("#dd-topic").focus(); });
+  const b = $("#b-dd"); if (b) b.onclick = async () => {
+    b.disabled = true; b.textContent = "Analysing (about 30 s)…";
+    try { const r = await act("deepdive", {topic: $("#dd-topic").value, hindi: $("#dd-hi").value}); location.hash = "market/dd/" + encodeURIComponent(r.slug); }
+    catch (e) { toast(e.message); b.disabled = false; b.textContent = "Analyse"; } };
   $("#b-pull").onclick = e => doAct(e.target, "intel/pull", null, "Getting…");
   $("#b-scan").onclick = e => doAct(e.target, "intel/scan", null, "Scanning (about a minute)…");
 }
@@ -418,6 +434,8 @@ async function viewVideos(v) {
     ${p.topics.map(t => `<details ${t.n <= 3 && canPick ? "open" : ""}><summary><b>${t.n}. ${esc(t.title)}</b> ${t.score != null ? `<span class="pill plain">score ${(+t.score).toFixed(0)}</span>` : ""} ${t.evergreen ? '<span class="small muted">evergreen</span>' : ""}
         ${p.chosen_topic && p.chosen_topic.title_idea === t.title ? '<span class="pill good">your pick</span>' : ""}</summary>
       <p>${esc(t.question)}</p>
+      ${t.angle ? `<p><span class="muted">New angle:</span> ${esc(t.angle)}</p>` : ""}
+      ${t.evidence.length ? `<p class="small"><span class="muted">YouTube evidence:</span> ${t.evidence.map(e => e.startsWith("v:") ? `<a href="https://youtu.be/${encodeURIComponent(e.slice(2))}" target="_blank" rel="noopener">video</a>` : esc(e.replace(/^kw:/, "rising word: ").replace(/^cat:/, "category: "))).join(" · ")}</p>` : ""}
       ${t.hook ? `<p><span class="muted">Opening hook:</span> ${esc(t.hook)}</p>` : ""}
       ${t.who ? `<p><span class="muted">Who is curious:</span> ${esc(t.who)}</p>` : ""}
       ${t.why_now ? `<p><span class="muted">Why now:</span> ${esc(t.why_now)}</p>` : ""}
@@ -425,7 +443,11 @@ async function viewVideos(v) {
       ${t.data_evidence ? `<p><span class="muted">Evidence:</span> ${esc(t.data_evidence)}</p>` : ""}
       ${t.risks ? `<p><span class="muted">Risk:</span> ${esc(typeof t.risks === "string" ? t.risks : JSON.stringify(t.risks))}</p>` : ""}
       ${t.sources.length ? `<p class="small">${t.sources.map(u => `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(String(u).replace(/^https?:\/\//, "").slice(0, 60))}</a>`).join(" · ")}</p>` : ""}
-      ${canPick ? `<button class="btn small pick" data-n="${t.n}">Pick this topic</button>` : ""}</details>`).join("")}` : ""}
+      <div class="row">${canPick ? `<button class="btn small pick" data-n="${t.n}">Pick this topic</button>` : ""}
+        ${p.avoided.includes(t.title) ? '<span class="pill bad">never suggest</span>' : `<button class="btn small ghost avoid" data-t="${esc(t.title)}">Never suggest this</button>`}</div></details>`).join("")}
+    ${canPick ? `<div class="card" style="margin-top:10px"><div class="row"><input type="text" id="discard-why" placeholder="optional: what was wrong with these" style="flex:1">
+      <button class="btn ghost" id="b-discard">Discard all and research again</button></div></div>` : ""}` : ""}
+  ${p.topic_intel && !p.topic_intel.empty ? `<h2>What YouTube says about this topic</h2><div class="card">${deepDiveBlock(p.topic_intel)}</div>` : ""}
   ${p.chosen_topic ? `<h2>Your personal note for the Writer</h2><div class="card"><div class="small muted">One thing you noticed yourself about this topic — it makes the video original.</div>
     <textarea id="note" rows="2">${esc(p.your_note || "")}</textarea><p><button class="btn small" id="b-note">Save note</button></p></div>` : ""}
   ${p.script ? `<h2>The script <span class="muted">· ${num(p.script.words)} words, about ${p.script.minutes} minutes</span></h2>
@@ -435,10 +457,53 @@ async function viewVideos(v) {
   <h2>Notes between agents on this video</h2><div class="card">${messageList(p.conversation)}</div>
   <h2>Every question and answer <span class="muted">· what each agent was asked and what it replied</span></h2>
   ${p.exchanges.map(x => exchangeBlock(x)).join("") || '<p class="empty">Recorded from the next run on.</p>'}`;
-  v.querySelectorAll("button.pick").forEach(b => b.onclick = () => doAct(b, `projects/${encodeURIComponent(key)}/pick`, {n: +b.dataset.n, why: ($("#why") || {}).value || ""}, "Saving…"));
+  v.querySelectorAll("button.pick").forEach(b => b.onclick = () => doAct(b, `projects/${encodeURIComponent(key)}/pick`, {n: +b.dataset.n, why: ($("#why") || {}).value || ""}, "Saving and analysing YouTube (about 30 s)…"));
   const n = $("#b-note"); if (n) n.onclick = () => doAct(n, `projects/${encodeURIComponent(key)}/note`, {text: $("#note").value}, "Saving…");
   const r = $("#b-retry"); if (r) r.onclick = () => doAct(r, `projects/${encodeURIComponent(key)}/retry`, null, "…");
+  v.querySelectorAll("button.avoid").forEach(b => b.onclick = () => doAct(b, "avoid", {title: b.dataset.t}, "…"));
+  const dc = $("#b-discard"); if (dc) dc.onclick = async () => {
+    if (!confirm("Discard all these topics? None of them will be suggested again.")) return;
+    const r2 = await doAct(dc, `projects/${encodeURIComponent(key)}/discard`, {reason: $("#discard-why").value}, "Discarding…");
+    if (r2) location.hash = "home"; };
   wireReplies(v);
+}
+
+/* ---------------- Topic deep-dive ---------------- */
+function deepDiveBlock(a) {
+  if (!a || a.empty) return '<p class="empty">No relevant videos found for this topic.</p>';
+  const c = a.coverage, k = a.competition, d = a.description, t = a.titles, b = a.blueprint;
+  const pct = x => Math.round((x || 0) * 100) + "%";
+  return `<p class="small muted">Measured ${num(c.videos)} videos (${num(c.english)} English, ${num(c.hindi)} Hindi; ${num(c.shorts)} Shorts) from ${num(c.channels)} channels · ${ago(a.generated_at)} · searched: ${a.queries.map(esc).join(" / ")}</p>
+  <div class="card" style="background:var(--panel-2)">${a.recommendations.map(x => `<div>• ${esc(x)}</div>`).join("")}</div>
+  <div class="grid" style="margin-top:12px">
+    <div class="card"><h3>Typical views/day</h3><div class="big">${num(k.median_views_per_day)}</div><div class="small muted">best ${num(k.top_views_per_day)}</div></div>
+    <div class="card"><h3>Uploaded in last 12 months</h3><div class="big">${num(k.uploaded_last_12_months)}</div></div>
+    <div class="card"><h3>Small-channel wins</h3><div class="big">${num(k.small_channel_wins)}</div></div>
+    <div class="card"><h3>Top 3 channels' share</h3><div class="big">${pct(k.top3_channels_share)}</div></div>
+    <div class="card"><h3>Winning length</h3><div class="big">${a.length.median_minutes_top_long || "–"} min</div><div class="small muted">all long videos: ${a.length.median_minutes_all_long} min</div></div>
+  </div>
+  <div class="cols" style="margin-top:12px">
+    <div class="card"><h3>Tags the best videos use</h3><table><tr><th>Tag</th><th class="num">Videos</th><th class="num">In top 20%</th><th class="num">Lift</th></tr>
+      ${a.tags.slice(0, 20).map(x => `<tr><td>${esc(x.tag)}${b.recommended_tags.includes(x.tag) ? ' <span class="pill good">we use</span>' : ""}</td><td class="num">${num(x.videos)}</td><td class="num">${num(x.in_top_videos)}</td><td class="num">${x.lift.toFixed(1)}×</td></tr>`).join("") || '<tr><td colspan="4" class="empty">These videos use few tags.</td></tr>'}</table></div>
+    <div class="card"><h3>Descriptions: best 20% vs the rest</h3><table>
+      <tr><th></th><th class="num">Best</th><th class="num">Rest</th></tr>
+      <tr><td>Typical length (characters)</td><td class="num">${num(d.top.median_chars)}</td><td class="num">${num(d.rest.median_chars)}</td></tr>
+      <tr><td>List chapters with times</td><td class="num">${pct(d.top.with_timestamps)}</td><td class="num">${pct(d.rest.with_timestamps)}</td></tr>
+      <tr><td>Use hashtags</td><td class="num">${pct(d.top.with_hashtags)}</td><td class="num">${pct(d.rest.with_hashtags)}</td></tr>
+      <tr><td>Include links</td><td class="num">${pct(d.top.with_links)}</td><td class="num">${pct(d.rest.with_links)}</td></tr>
+      <tr><td>Tags per video</td><td class="num">${num(d.top.median_tags)}</td><td class="num">${num(d.rest.median_tags)}</td></tr></table>
+      <p class="small"><span class="muted">Hashtags:</span> ${d.common_hashtags.map(h => "#" + esc(h)).join(" ") || "–"}</p>
+      <p class="small"><span class="muted">Words in their first lines:</span> ${d.words_in_first_lines_of_top.slice(0, 12).map(esc).join(", ")}</p></div>
+    <div class="card"><h3>Titles of the best videos</h3>
+      <p class="small"><span class="muted">Common words:</span> ${t.words_in_top_titles.slice(0, 14).map(esc).join(", ")}</p>
+      <p class="small"><span class="muted">Typical length:</span> ${t.median_length_chars} characters · <span class="muted">ask a question:</span> ${pct(t.question_share_top)} · <span class="muted">have a number:</span> ${pct(t.number_share_top)}</p>
+      <h3 style="margin-top:12px">What the Writer must follow</h3>
+      <p class="small">Use at least ${b.min_recommended_tags_to_use} of: ${b.recommended_tags.map(esc).join(", ")}<br>
+      Description: at least ${num(b.description_min_chars)} characters${b.description_use_chapters ? ", with chapters" : ""}${b.hashtags.length ? ", ending with " + b.hashtags.map(h => "#" + esc(h)).join(" ") : ""}<br>
+      Title: up to ${b.title_max_chars} characters${b.target_minutes ? ` · length about ${b.target_minutes} min` : ""}</p></div>
+  </div>
+  <h3 style="margin-top:14px">Best videos on this topic <span class="muted">(to learn from, never to copy)</span></h3>${videoTable(a.top_videos.map(x => ({...x, category: x.subs != null ? "" : "", short: false})))}
+  ${a.small_channel_breakouts.length ? `<h3>Small channels that broke out</h3>${videoTable(a.small_channel_breakouts.map(x => ({...x, vpd: null, minutes: "–"})), true)}` : ""}`;
 }
 
 /* ---------------- Conversation ---------------- */

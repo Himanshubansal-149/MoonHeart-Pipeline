@@ -115,6 +115,7 @@ def _topics(s: Settings, job_id: str) -> list[dict]:
         m = (t.get("measured") or {})
         wk = m.get("wikipedia") or {}
         out.append({"n": i, "title": t.get("title_idea"), "question": t.get("question"),
+                    "angle": t.get("angle"), "evidence": t.get("evidence") or [],
                     "category": t.get("category"), "score": t.get("rank_score"),
                     "why_now": t.get("why_now"), "hook": t.get("hook"),
                     "who": t.get("who_is_curious"), "risks": t.get("risks") or t.get("flop_risk"),
@@ -173,6 +174,8 @@ def project(s: Settings, db: DB, key: str) -> dict | None:
                 for t in _rows(db, "SELECT * FROM transitions WHERE job_id=? ORDER BY id", key)]
     return {**base, "chosen_topic": d.get("chosen_topic"), "your_note": d.get("owner_observation"),
             "timeline": timeline, "topics": _topics(s, key), "script": _script(s, key),
+            "topic_intel": istore.read_json(s.jobs_dir / key / "topic_intel.json"),
+            "avoided": [a["title"] for a in __import__("ytp.learning", fromlist=["avoid_list"]).avoid_list(s)],
             "conversation": conversation(db, key), "exchanges": exchanges(s, key)}
 
 
@@ -317,6 +320,13 @@ def pick(s: Settings, db: DB, key: str, n: int, why: str = "") -> str:
                         + (f" because: {why}" if why else "") + ". Learn this taste.")
     for m in _rows(db, "SELECT id FROM messages WHERE job_id=? AND recipient='owner' AND resolved_at IS NULL", key):
         db.resolve_message(m["id"], f"picked: {t['title_idea']}")
+    from ..intel import deepdive
+    try:                                   # analyse the topic on YouTube right away (best effort)
+        a = deepdive.for_job(s, key, t)
+        if a and not a.get("empty"):
+            return f"{t['title_idea']} — analysed {a['coverage']['videos']} YouTube videos on it"
+    except Exception as e:                 # the writer tries again later
+        return f"{t['title_idea']} (YouTube analysis will run with the writer: {e})"
     return t["title_idea"]
 
 
@@ -378,3 +388,58 @@ def start_pipeline(s: Settings) -> str:
                             stdin=subprocess.DEVNULL, creationflags=flags)
     _run_lock(s).write_text(str(proc.pid))
     return "started"
+
+
+# ---------------------------------------------------------------- topic deep-dives
+def _slug(text: str) -> str:
+    import re
+    s = re.sub(r"[^\w\u0900-\u097F]+", "-", text.lower()).strip("-")
+    return (s or "topic")[:60]
+
+
+def deepdive_run(s: Settings, topic: str, hindi: str = "") -> dict:
+    from ..intel import deepdive
+    topic = topic.strip()[:120]
+    if len(topic) < 3:
+        raise ValueError("type a topic first")
+    key = _fresh_key(s)
+    out = deepdive.deep_dive(key, topic, [topic, f"{topic} explained"], [hindi.strip()] if hindi.strip() else None)
+    d = s.intel_dir / "deepdives"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / f"{_slug(topic)}.json").write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8")
+    return {"slug": _slug(topic), "videos": (out.get("coverage") or {}).get("videos", 0)}
+
+
+def deepdives(s: Settings) -> list[dict]:
+    d = s.intel_dir / "deepdives"
+    out = []
+    for p in sorted(d.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True) if d.exists() else []:
+        a = istore.read_json(p) or {}
+        out.append({"slug": p.stem, "topic": a.get("topic"), "at": a.get("generated_at"),
+                    "videos": (a.get("coverage") or {}).get("videos", 0)})
+    return out
+
+
+def deepdive_get(s: Settings, slug: str) -> dict | None:
+    p = (s.intel_dir / "deepdives" / f"{_slug(slug)}.json")
+    return istore.read_json(p) if p.exists() else None
+
+
+def avoid(s: Settings, title: str, reason: str = "") -> None:
+    from ..learning import add_avoid
+    title = title.strip()[:200]
+    if not title:
+        raise ValueError("no topic given")
+    add_avoid(s, title, reason.strip()[:300] or "owner: never suggest this")
+
+
+def discard(s: Settings, db: DB, key: str, reason: str = "") -> None:
+    from ..states import State
+    job = db.get_job(key)
+    if job.state != State.RESEARCHED or job.data.get("chosen_topic"):
+        raise ValueError("only a topic list you have not picked from yet can be discarded")
+    db.post_message(None, "owner", "research", "lesson",
+                    "Owner discarded a whole topic list" + (f": {reason.strip()}" if reason.strip() else "")
+                    + ". Bring genuinely different ideas next time, built on the YouTube evidence.")
+    db.transition(key, State.RESEARCHED, State.REJECTED, actor="owner",
+                  reason="owner discarded these topics" + (f": {reason.strip()[:200]}" if reason.strip() else ""))

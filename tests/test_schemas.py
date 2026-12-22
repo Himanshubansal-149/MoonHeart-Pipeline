@@ -21,11 +21,10 @@ def test_topics_need_exactly_ten():
         TopicsOutput.model_validate(d)
 
 
-def test_topic_needs_two_sources_and_valid_scores():
+def test_topic_sources_optional_and_scores_valid():
     d = topics_output()
-    d["topics"][0]["sources"] = ["https://a.dev"]
-    with pytest.raises(ValidationError):
-        TopicsOutput.model_validate(d)
+    d["topics"][0]["sources"] = []
+    TopicsOutput.model_validate(d)                 # the writer finds sources after the pick
     d = topics_output()
     d["topics"][0]["scores"]["demand"] = 6
     with pytest.raises(ValidationError):

@@ -78,9 +78,45 @@ def summary(db: DB, exclude_job: str | None = None, bench_days: int = 120) -> di
                          "reason": r["pick_reason"], "outcome": json.loads(r["outcome"]) if r["outcome"] else None}
                         for r in picked[-10:]],
         "picked_rank_pattern": dict(Counter(r["rank"] for r in picked)),
-        "bench_unpicked_strong_ideas": [{"title": r["title"], "category": r["category"], "score": r["score"],
-                                         "timely_until": r["timely_until"]} for r in bench[:8]],
         "categories_already_made": dict(Counter(r["category"] for r in picked)),
         "research_runs_so_far": len({r["job_id"] for r in rows}),
         "videos_picked_so_far": len(picked_jobs),
     }
+
+
+# ---------------------------------------------------------------- never suggest again / already suggested
+def _avoid_file(settings) -> "Path":
+    return settings.root / "data" / "avoid_topics.json"
+
+
+def avoid_list(settings) -> list[dict]:
+    p = _avoid_file(settings)
+    try:
+        return json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+
+
+def add_avoid(settings, title: str, reason: str = "") -> None:
+    items = avoid_list(settings)
+    if not any(i["title"].lower() == title.lower() for i in items):
+        items.append({"title": title, "reason": reason, "at": now()})
+        p = _avoid_file(settings)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(json.dumps(items, indent=1, ensure_ascii=False), encoding="utf-8")
+
+
+def already_suggested(db: DB, settings, exclude_job: str | None = None) -> list[str]:
+    """Every topic shown to the owner before (picked or not). Research must not offer them again."""
+    titles = []
+    for p in sorted(settings.jobs_dir.glob("*/topics.json")):
+        if p.parent.name == exclude_job:
+            continue
+        try:
+            titles += [t["title_idea"] for t in json.loads(p.read_text(encoding="utf-8")).get("topics", [])]
+        except (OSError, ValueError, KeyError):
+            continue
+    ensure(db)
+    titles += [r["title"] for r in db.conn.execute(
+        "SELECT title FROM topic_ideas WHERE stage='final' AND job_id != ?", (exclude_job or "",))]
+    return list(dict.fromkeys(titles))

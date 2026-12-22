@@ -15,7 +15,24 @@ REPO = Path(__file__).resolve().parent.parent
 def settings(tmp_path):
     shutil.copytree(REPO / "agents", tmp_path / "agents")
     (tmp_path / ".env").write_text("YTP_PHASE=1\nPEXELS_API_KEY=supersecretvalue123\n")
-    return load_settings(tmp_path)
+    s = load_settings(tmp_path)
+    seed_market(s)
+    return s
+
+
+def seed_market(s):
+    """Research builds ideas from the market scan, so every test starts with one (fake YouTube)."""
+    from datetime import datetime, timezone
+    from ytp.intel import run as irun
+    from ytp.signals import http
+    from tests.test_intel import fake_youtube
+    now = datetime.now(timezone.utc)
+    real = http.get_json
+    http.get_json = fake_youtube(now)
+    try:
+        irun.run_once(s.intel_dir, "k", now=now)
+    finally:
+        http.get_json = real
 
 
 @pytest.fixture
@@ -64,12 +81,14 @@ def candidate(i, title=None):
         "id": f"c{i:02d}", "title_idea": title or (TITLES[i] if i < 10 else f"Extra candidate question {i} explained"),
         "question": f"How does phenomenon {i} actually work?", "category": CATS[i % 10],
         "evergreen": i % 2 == 0, "wikipedia_articles": [f"Article {i}"], "youtube_queries": [f"how thing {i} works"],
-        "timely_hook": None, "origin": "web_search",
+        "timely_hook": None, "origin": "trending_video", "evidence": ["v:v01", "cat:space"],
+        "angle": "explains the part the trending videos skip",
     }
 
 
-def candidates_output(n=18):
-    return {"candidates": [candidate(i) for i in range(n)], "ideation_notes": "mixed evergreen and timely"}
+def candidates_output(n=18, titles=None):
+    return {"candidates": [candidate(i, (titles or {}).get(i)) for i in range(n)],
+            "ideation_notes": "mixed evergreen and timely"}
 
 
 def topic(i, title=None):
@@ -119,7 +138,7 @@ def topics_output(titles=None):
 
 
 def research_answers(titles=None):
-    return [candidates_output(), topics_output(titles)]
+    return [candidates_output(titles=titles), topics_output(titles)]
 
 
 # ------------------------------------------------------------------ fake network

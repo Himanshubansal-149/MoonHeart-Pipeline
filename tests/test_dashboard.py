@@ -158,7 +158,7 @@ def test_home_speaks_plainly(server):
     assert names[:3] == ["Market scanner", "Researcher", "Writer"]
     assert next(a for a in h["agents"] if a["name"] == "Fact-checker")["status"] == "off"   # phase 1
     assert next(a for a in h["agents"] if a["name"] == "Narrator")["status"] == "planned"
-    assert h["market"] is None
+    assert h["market"]["coverage"]["videos"] == 8          # seeded market scan
 
 
 def test_pick_note_and_reply_from_dashboard(server, settings, db):

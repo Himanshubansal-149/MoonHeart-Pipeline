@@ -17,6 +17,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 from ..config import Settings, load_settings
 from ..db import DB
+from ..intel.scan import ScanError
 from . import data, views
 
 HERE = Path(__file__).resolve().parent
@@ -115,10 +116,14 @@ def make_handler(s: Settings):
                 db = self._db()
                 route = parts[1:] or [""]
                 simple = {"home": lambda: views.home(s, db), "market": lambda: views.market(s),
+                          "deepdives": lambda: views.deepdives(s),
                           "channel": lambda: views.channel(s), "agents": lambda: views.agents(s, db),
                           "projects": lambda: views.projects(s, db), "conversation": lambda: views.conversation(db)}
                 if len(route) == 1 and route[0] in simple:
                     return self._json(simple[route[0]]())
+                if len(route) == 2 and route[0] == "deepdives":
+                    a = views.deepdive_get(s, route[1])
+                    return self._json(a) if a else self._json({"error": "no such analysis"}, 404)
                 if len(route) == 2 and route[0] == "projects":
                     p = views.project(s, db, route[1])
                     return self._json(p) if p else self._json({"error": "that video project no longer exists"}, 404)
@@ -174,6 +179,21 @@ def make_handler(s: Settings):
                     if st.get("problem") and not st.get("ok"):
                         return self._json({"error": st["problem"]}, 400)
                     return self._json({"result": f"kept {st['kept']} of {st['seen']} videos"})
+                if route == "api/deepdive":
+                    if not intel_lock.acquire(blocking=False):
+                        return self._json({"error": "another YouTube analysis is running"}, 409)
+                    try:
+                        return self._json(views.deepdive_run(s, str(body.get("topic", "")), str(body.get("hindi", ""))))
+                    except ScanError as e:
+                        return self._json({"error": str(e)}, 400)
+                    finally:
+                        intel_lock.release()
+                if route == "api/avoid":
+                    views.avoid(s, str(body.get("title", "")), str(body.get("reason", "")))
+                    return self._json({"result": "it will never be suggested again"})
+                if len(parts) == 4 and parts[1] == "projects" and parts[3] == "discard":
+                    views.discard(s, self._db(), parts[2], str(body.get("reason", "")))
+                    return self._json({"result": "discarded; click Run agents now for fresh research"})
                 if len(parts) == 4 and parts[1] == "projects" and parts[3] in ("pick", "note", "retry"):
                     db = self._db()
                     if parts[3] == "pick":

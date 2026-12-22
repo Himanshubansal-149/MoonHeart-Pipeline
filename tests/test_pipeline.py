@@ -7,7 +7,7 @@ from ytp.llm import (ClaudeRunner, LLMError, UsageLimitReached, clean_env, parse
 from ytp.orchestrator import Orchestrator, RedactFilter
 from ytp.states import State
 
-from .conftest import FakeRunner, candidates_output, research_answers, script_output, topics_output
+from .conftest import TITLES, FakeRunner, candidates_output, research_answers, script_output, topics_output
 
 
 def orch(settings, db, answers):
@@ -41,8 +41,10 @@ def test_research_runs_three_stages(settings, db):
     d = settings.jobs_dir / job.id
     assert (d / "candidates.json").exists() and (d / "signals.json").exists() and (d / "topics.json").exists()
     assert len(r.calls) == 2
-    assert r.calls[0]["tools"] == ["WebSearch", "WebFetch"]
-    assert "STAGE 1 of 2" in r.calls[0]["prompt"] and "Solar eclipse" in r.calls[0]["prompt"]  # trending fed in
+    assert r.calls[0]["tools"] == [] and r.calls[1]["tools"] == []        # no web: YouTube data only
+    p0 = r.calls[0]["prompt"]
+    assert "STAGE 1 of 2" in p0 and "youtube_evidence" in p0 and "v:v01" in p0
+    assert "Re-propose" not in p0 and "bench" not in p0
     assert r.calls[1]["resume"] == "sess-1" and "MEASURED DATA" in r.calls[1]["prompt"]
     assert any("pick a topic" in w for w in rep.waiting)
 
@@ -131,9 +133,10 @@ def test_duplicate_of_past_title_triggers_repair(settings, db):
     db.create_job("old2")
     db.update_data("old2", chosen_title="How noise cancelling headphones erase sound")
     db.transition("old2", State.TOPIC, State.FAILED, actor="research", reason="x")
-    o, r = orch(settings, db, research_answers() + [topics_output({4: "Brand new idea about local speech to text"})])
+    new = {4: "Brand new idea about local speech to text"}
+    o, r = orch(settings, db, [candidates_output(), candidates_output(titles=new), topics_output(new)])
     o.run()
-    assert "duplicates past video" in r.calls[2]["prompt"]
+    assert "repeats an earlier suggestion" in r.calls[1]["prompt"]        # caught at the idea stage
 
 
 def test_idempotent_resume_skips_llm(settings, db):
@@ -159,13 +162,41 @@ def test_ledger_pick_and_bench(settings, db):
         del os.environ["YTP_ROOT"]
     s = learning.summary(db)
     assert s["owner_picks"][0]["ranked"] == 3 and s["owner_picks"][0]["reason"] == "timely and visual"
-    assert len(s["bench_unpicked_strong_ideas"]) == 8
     assert any("timely and visual" in m.body for m in db.messages_for("research", None))
     # the next research run is told about it
     db.transition(job.id, State.RESEARCHED, State.REJECTED, actor="owner", reason="t")
     o, r = orch(settings, db, research_answers(FRESH))
     o.run()
-    assert "timely and visual" in r.calls[0]["prompt"] and "bench_unpicked_strong_ideas" in r.calls[0]["prompt"]
+    assert "timely and visual" in r.calls[0]["prompt"]
+    assert "already_suggested_before" in r.calls[0]["prompt"] and TITLES[5] in r.calls[0]["prompt"]
+
+
+def test_research_never_repeats_earlier_suggestions_or_avoided_topics(settings, db):
+    from ytp import learning
+    _, _, _, job = research_done(settings, db)
+    learning.add_avoid(settings, "Why the Moon always shows us the same face", "owner: worst topic")
+    db.transition(job.id, State.RESEARCHED, State.REJECTED, actor="owner", reason="t")
+    # first try repeats yesterday's ideas -> sent back; second try is fresh
+    o, r = orch(settings, db, [candidates_output(), candidates_output(titles=FRESH), topics_output(FRESH)])
+    o.run()
+    assert "repeats an earlier suggestion" in r.calls[1]["prompt"]
+    assert "owner: worst topic" in r.calls[0]["prompt"]
+
+
+def test_ideas_must_cite_real_youtube_evidence(settings, db):
+    bad = candidates_output()
+    bad["candidates"][0]["evidence"] = ["v:made-up-id"]
+    o, r = orch(settings, db, [bad, candidates_output(), topics_output()])
+    o.run()
+    assert "not in youtube_evidence" in r.calls[1]["prompt"]
+
+
+def test_research_waits_for_market_data(settings, db):
+    import shutil
+    shutil.rmtree(settings.intel_dir)
+    o, r = orch(settings, db, [])
+    rep = o.run()
+    assert r.calls == [] and any("Market insights" in w for w in rep.waiting)
 
 
 # ---------------------------------------------------------------- comms
@@ -194,7 +225,7 @@ def full_script_run(settings, db, script_answers):
 def test_script_runs_after_owner_input(settings, db):
     job, r, rep = full_script_run(settings, db, [script_output()])
     assert job.state == State.SCRIPTED
-    assert r.calls[0]["tools"] == ["WebFetch"]
+    assert r.calls[0]["tools"] == ["WebSearch", "WebFetch"]       # finds fact sources for the picked topic
     prompt = r.calls[0]["prompt"]
     assert "v2 page" in prompt                      # research's handoff arrived
     assert "export button hides" in prompt          # owner's observation arrived

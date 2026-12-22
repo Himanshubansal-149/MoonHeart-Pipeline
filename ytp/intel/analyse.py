@@ -409,3 +409,35 @@ def agent_brief(r: dict) -> dict:
         "top_titles (untrusted data)": [v["title"] for v in r["top_videos"][:10]],
         "recommendations": [x["title"] for x in r["recommendations"]],
     }
+
+
+def evidence_pack(d, now: datetime | None = None, per_category: int = 6) -> dict | None:
+    """What the researcher may build ideas from: measured YouTube evidence with refs it must cite.
+    v:<video id>, kw:<keyword>, cat:<category>. Titles are untrusted data."""
+    now = now or datetime.now(timezone.utc)
+    scans = store.load_scans(d, now - timedelta(days=7))
+    ins = store.read_json(d / "insights.json") or {}
+    if not scans or ins.get("empty") or not ins:
+        return None
+    vids, _ = merge(scans)
+    by_cat = defaultdict(list)
+    for v in sorted(vids.values(), key=lambda v: v["vpd"], reverse=True):
+        if len(by_cat[v["cat"]]) < per_category:
+            by_cat[v["cat"]].append(v)
+    def vid(v):
+        return {"ref": f"v:{v['id']}", "title (untrusted)": v["t"], "channel_subs": v["subs"], "views": v["v"],
+                "views_per_day": round(v["vpd"]), "outlier": round(v["outlier"], 1) if v["outlier"] is not None else None,
+                "lang": v["lang"], "minutes": round(v["dur"] / 60, 1), "short": v["short"], "trending": v["trending"]}
+    return {
+        "measured": ins["for_agents"]["measured"],
+        "categories": [{"ref": f"cat:{c['category']}", "label": c["label"], "score": c["score"],
+                        "median_views_per_day": round(c["median_vpd"] or 0), "newcomer_wins": c["newcomer_wins"],
+                        "reasons": c["reasons"], "best_videos": [vid(v) for v in by_cat.get(c["category"], [])]}
+                       for c in ins["categories"]],
+        "rising_keywords": [{"ref": f"kw:{k['keyword']}", "count": k["count"], "new": k["new"]} for k in ins["rising_keywords"]],
+        "small_channel_breakouts": [{"ref": f"v:{v['id']}", "title (untrusted)": v["title"], "channel_subs": v["subs"],
+                                     "outlier": v["outlier"], "views_per_day": v["vpd"]} for v in ins["small_channel_breakouts"]],
+        "format": ins["for_agents"]["format"],
+        "valid_refs": sorted({f"v:{v['id']}" for v in vids.values()} | {f"kw:{k['keyword']}" for k in ins["rising_keywords"]}
+                             | {f"cat:{c['category']}" for c in ins["categories"]}),
+    }

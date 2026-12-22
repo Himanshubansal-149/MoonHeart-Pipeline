@@ -55,7 +55,12 @@ class Candidate(Strict):
     youtube_queries: list[str] = Field(min_length=1, max_length=2,
                                        description="what a viewer would type into YouTube search")
     timely_hook: str | None = None
-    origin: Literal["web_search", "trending_wikipedia", "bench", "lesson", "own_idea"] = "web_search"
+    origin: Literal["trending_video", "rising_keyword", "small_channel_breakout", "category_gap", "owner_idea"]
+    evidence: list[str] = Field(min_length=1, max_length=6,
+                                description="refs from the YouTube evidence that support this idea "
+                                            "(v:<video id>, kw:<keyword>, cat:<category>), copied exactly")
+    angle: str = Field(min_length=10, max_length=300,
+                       description="what this video does that the evidence videos do not")
 
 
 class CandidatesOutput(Strict):
@@ -100,8 +105,10 @@ class TopicIdea(Strict):
     emotional_driver: Literal["awe", "surprise", "mystery", "utility", "fear_relief", "nostalgia", "humour"]
     misconception: str = Field(min_length=5, description="a common wrong belief the video can correct")
     shorts_angles: list[str] = Field(min_length=1, max_length=3)
-    sources: list[HttpUrl] = Field(min_length=2)
-    authoritative_source_count: int = Field(ge=0)
+    sources: list[HttpUrl] = Field(default_factory=list, description="leave empty: the writer finds fact sources "
+                                   "after the owner picks a topic")
+    authoritative_source_count: int = Field(default=0, ge=0)
+    evidence: list[str] = Field(default_factory=list, description="the evidence refs behind this topic")
     visual_plan: str = Field(min_length=10)
     visualisable_without_presenter: bool
     data_evidence: str = Field(min_length=10, description="how the measured data supports or contradicts this pick; "
@@ -123,8 +130,6 @@ class TopicIdea(Strict):
         blob = " ".join([self.question, self.why_now, self.who_is_curious, self.data_evidence, *self.search_phrasing])
         if SEARCH_VOLUME_RE.search(blob):
             raise ValueError("contains a search-volume figure; use only the measured data provided")
-        if len({str(u) for u in self.sources}) < 2:
-            raise ValueError("needs 2+ distinct source URLs")
         if not self.evergreen and not self.timely_until:
             raise ValueError("timely (non-evergreen) topics need timely_until (YYYY-MM-DD)")
         return self

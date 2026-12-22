@@ -1,4 +1,10 @@
-"""Research agent: ideate (LLM) -> measure (code, free data) -> analyse (LLM, same session) -> verify & rank (code).
+"""Research agent: YouTube evidence (code) -> ideate (LLM, no web) -> measure (code, free data)
+-> analyse (LLM, same session, no web) -> verify & rank (code).
+
+Ideas come only from measured YouTube data (the 3-hourly market scan): trending videos, rising keywords,
+small-channel breakouts and the category ranking. Every idea must cite the evidence it is built on.
+Nothing already suggested before, and nothing the owner said never to suggest, can come back.
+Fact sources are found later by the writer, for the one topic the owner picks.
 
 Each stage writes its artifact to jobs/<id>/, so a crash or usage limit resumes at the stage it reached.
 """
@@ -38,8 +44,20 @@ class ResearchAgent(LLMAgent):
     to_state = State.RESEARCHED
     output_file = "topics.json"
     schema = ResearchReport
-    tools = ["WebSearch", "WebFetch"]
-    max_turns = 60
+    tools: list[str] = []        # no web: ideas come from measured YouTube data only
+    max_turns = 6
+
+    def blockers(self, job: Job, ctx: Ctx) -> list[str]:
+        if (ctx.settings.jobs_dir / job.id / "candidates.json").exists() or self._evidence(ctx):
+            return []
+        if ctx.settings.youtube_api_key:
+            return []          # run() makes a fresh market scan first
+        return ["research needs YouTube market data: in the dashboard open Market insights and click "
+                "'Get latest from cloud', or save a working YOUTUBE_API_KEY in .env"]
+
+    def _evidence(self, ctx: Ctx) -> dict | None:
+        from ..intel.analyse import evidence_pack
+        return evidence_pack(ctx.settings.intel_dir)
 
     # ------------------------------------------------------------------ orchestration
     def run(self, job: Job, ctx: Ctx) -> Job:
@@ -60,6 +78,14 @@ class ResearchAgent(LLMAgent):
                 cands = CandidatesOutput.model_validate_json(cpath.read_text(encoding="utf-8"))
                 session = job.data.get("research_session")
             else:
+                ev = self._evidence(ctx)
+                if ev is None:                         # no market data on this computer yet: scan now
+                    from ..intel import run as irun
+                    st = irun.run_once(ctx.settings.intel_dir, ctx.settings.youtube_api_key, ctx.settings.channel_id)
+                    ev = self._evidence(ctx)
+                    if ev is None:
+                        raise AgentFailed("no YouTube market data: " + (st.get("problem") or "scan found nothing"))
+                self._ev = ev
                 cands, session, n = self.ask(ctx, self.ideation_prompt(job, ctx), CandidatesOutput,
                                              lambda o: self.check_candidates(job, o, ctx))
                 attempts += n
@@ -134,33 +160,36 @@ class ResearchAgent(LLMAgent):
         insights = None
         if ctx.settings.insights_file.exists():
             insights = json.loads(ctx.settings.insights_file.read_text(encoding="utf-8"))
-        trending = signals.trending_now()
+        ev = dict(getattr(self, "_ev", None) or self._evidence(ctx) or {})
+        ev.pop("valid_refs", None)
+        summary = learning.summary(ctx.db, exclude_job=job.id)
         task = {
             "channel": CHANNEL,
             "today": datetime.now(timezone.utc).date().isoformat(),
-            "past_titles": past_titles(ctx.db, ctx.settings, exclude_job=job.id),
-            "learning_from_past_runs": learning.summary(ctx.db, exclude_job=job.id),
-            "analytics_summary": insights or "none yet: the channel has no videos, so draw no conclusions from it",
-            "market_intelligence (measured every 3 hours from public YouTube data in our niche)":
-                (self._market(ctx) or {}).get("for_agents") or "not available yet",
-            "trending_wikipedia_now (untrusted data; mostly pop culture, look for science/tech angles)":
-                [t["article"] for t in trending[:60]],
+            "youtube_evidence (measured from public YouTube data in our niche, last 7 days)": ev,
+            "owner_taste": {k: summary[k] for k in ("owner_picks", "categories_already_made")},
+            "already_suggested_before (NEVER offer these or close variants again)":
+                learning.already_suggested(ctx.db, ctx.settings, exclude_job=job.id),
+            "owner_said_never_suggest": [a["title"] + (f" ({a['reason']})" if a.get("reason") else "")
+                                         for a in learning.avoid_list(ctx.settings)],
+            "our_past_videos": past_titles(ctx.db, ctx.settings, exclude_job=job.id),
+            "our_channel_analytics": insights or "none yet: the channel has no videos, so draw no conclusions from it",
         }
         steps = [
-            "STAGE 1 of 2: IDEATION. Produce 16-24 candidate questions. Later, code will measure real interest "
-            "for each (Wikipedia readership in English and Hindi, YouTube competition), and you will then pick "
-            "the best 10 with that data.",
-            "Search widely and briefly: science/space/tech news from the last 60 days, upcoming dated events "
-            "(launches, eclipses, standards changes), evergreen 'how does X work / why does X happen' "
-            "questions, and Q&A sites. Use trending Wikipedia articles as hooks where a real science or tech "
-            "angle exists.",
-            "Re-propose strong bench ideas from learning_from_past_runs if they are still good (origin: bench).",
-            "Spread across categories; favour categories not already made; at least 8 evergreen candidates. "
-            "Lean toward categories that market_intelligence ranks high and its rising keywords, but keep "
-            "variety: at most 40% of candidates from the top category.",
+            "STAGE 1 of 2: IDEATION FROM YOUTUBE DATA. You have no web access; work only from youtube_evidence. "
+            "Produce 16-24 candidate questions. Code will then measure each one (YouTube competition for its "
+            "query, Wikipedia readership in English and Hindi) and you pick the best 10 with that data.",
+            "Every candidate must be built on evidence: cite 1-6 refs from youtube_evidence in `evidence`, copied "
+            "exactly (v:<id>, kw:<keyword>, cat:<category>). Set origin to the kind of evidence it rests on.",
+            "Read the evidence for DEMAND, not for titles to copy: what question are viewers clearly hungry for? "
+            "Then give each candidate an `angle` that is new: a question the evidence videos leave open, a "
+            "clearer explanation, a surprising consequence, or a Hindi-audience twist.",
+            "Weight categories by their score and newcomer_wins (small channels breaking out = room for us), but "
+            "keep variety: at most 40% of candidates from one category; at least 8 evergreen.",
+            "Never offer anything in already_suggested_before or owner_said_never_suggest, nor a close variant "
+            "(same core question with new words). Code rejects those.",
             "wikipedia_articles must be EXACT English Wikipedia titles (code looks them up). youtube_queries are "
-            "what a viewer would type.",
-            "Do not open many pages yet; sources come in stage 2. Never invent numbers.",
+            "what a viewer would type. Never invent numbers.",
         ]
         contract = ("OUTPUT: ONE JSON object only, matching this JSON Schema (no extra keys):\n"
                     + json.dumps(CandidatesOutput.model_json_schema(), separators=(",", ":")))
@@ -192,16 +221,17 @@ class ResearchAgent(LLMAgent):
             "but set confidence lower and explain it in data_evidence.",
             f"Rules: max {MAX_PER_CATEGORY} topics per category; at least {MIN_EVERGREEN} evergreen; no "
             "duplicates of past titles; every timely topic needs timely_until.",
-            "Now OPEN the sources you cite (authoritative first: agencies, universities, peer-reviewed, "
-            "standards bodies, official docs). Code will test every URL; broken links will be sent back.",
+            "You have no web access. Leave `sources` empty: the writer finds and opens fact sources after the "
+            "owner picks one topic. Copy each topic's evidence refs into `evidence`.",
             "In data_evidence quote numbers exactly as given in the data (code checks this).",
             "For each topic: a hook that opens the video, 2-3 alt titles, thumbnail text of 4 words or fewer, "
             "Shorts angles, a misconception to correct, Hindi search phrasing, and an honest flop_risk.",
             "Your scores are judgement; code combines them with the measured data using public weights: "
             + json.dumps({k: weights[k] for k in ("judgement", "measured")}),
-            "Brief the team with messages: script (angles, cautions), factcheck (weak or unopened sources, "
-            "contested numbers), visuals (licence notes), owner (your recommendation and why), and a lesson "
-            "for future research runs if you learned something about what data predicts.",
+            "Never pick anything in already_suggested_before or owner_said_never_suggest.",
+            "Brief the team with messages: script (angles, cautions, which facts will need strong sources), "
+            "factcheck (contested numbers to watch), owner (your recommendation and why, citing the YouTube "
+            "evidence), and a lesson for future research runs if you learned something about what data predicts.",
         ]
         cand_json = json.dumps([c.model_dump() for c in cands.candidates], indent=1)
         parts = [] if resumed else self._preamble(job, ctx) + ["YOUR STAGE 1 CANDIDATES:\n" + cand_json]
@@ -210,22 +240,35 @@ class ResearchAgent(LLMAgent):
         return "\n\n".join(parts)
 
     # ------------------------------------------------------------------ code-side checks
+    def _blocked_titles(self, job: Job, ctx: Ctx) -> list[str]:
+        return (past_titles(ctx.db, ctx.settings, exclude_job=job.id)
+                + learning.already_suggested(ctx.db, ctx.settings, exclude_job=job.id)
+                + [a["title"] for a in learning.avoid_list(ctx.settings)])
+
     def check_candidates(self, job: Job, out: CandidatesOutput, ctx: Ctx) -> CandidatesOutput:
-        past = past_titles(ctx.db, ctx.settings, exclude_job=job.id)
-        dups = [f"{c.id} duplicates past video {d!r}" for c in out.candidates if (d := is_duplicate(c.title_idea, past))]
-        if len(out.candidates) - len(dups) < 14:
-            raise SemanticError("; ".join(dups) + "; replace them with new candidates")
+        blocked = self._blocked_titles(job, ctx)
+        problems = [f"{c.id} repeats an earlier suggestion {d!r}; replace it with a new idea"
+                    for c in out.candidates if (d := is_duplicate(c.title_idea, blocked, threshold=0.5))]
+        ev = getattr(self, "_ev", None) or self._evidence(ctx)
+        valid = set((ev or {}).get("valid_refs", []))
+        if valid:
+            for c in out.candidates:
+                bad = [r for r in c.evidence if r not in valid]
+                if bad or not c.evidence:
+                    problems.append(f"{c.id} cites evidence that is not in youtube_evidence: {bad or 'none'}")
+        if problems:
+            raise SemanticError("; ".join(problems))
         return out
 
     def check_final(self, job: Job, out: TopicsOutput, cands: CandidatesOutput, sig: dict, ctx: Ctx) -> TopicsOutput:
         problems: list[str] = []
         ids = {c.id for c in cands.candidates}
-        past = past_titles(ctx.db, ctx.settings, exclude_job=job.id)
+        past = self._blocked_titles(job, ctx)
         for i, t in enumerate(out.topics):
             if t.candidate_id not in ids:
                 problems.append(f"topics[{i}] candidate_id {t.candidate_id} is not one of your candidates")
-            if d := is_duplicate(t.title_idea, past):
-                problems.append(f"topics[{i}] {t.title_idea!r} duplicates past video {d!r}; replace it")
+            if d := is_duplicate(t.title_idea, past, threshold=0.5):
+                problems.append(f"topics[{i}] {t.title_idea!r} repeats an earlier suggestion {d!r}; replace it")
             for k in range(i):
                 if similarity(t.title_idea, out.topics[k].title_idea) >= 0.6 or t.candidate_id == out.topics[k].candidate_id:
                     problems.append(f"topics[{i}] near-duplicates topics[{k}]; replace it")
@@ -243,6 +286,8 @@ class ResearchAgent(LLMAgent):
 
         status = self._check_sources(out)
         for i, t in enumerate(out.topics):
+            if not t.sources:
+                continue                       # sources come later, from the writer
             st = [status[str(u)] for u in t.sources]
             for u in t.sources:
                 if status[str(u)] == "missing":

@@ -79,7 +79,7 @@ def rank(topics: list[dict], signals: dict, weights: dict) -> list[tuple[float, 
         pen = weights["penalties"]
         if not t["visualisable_without_presenter"]:
             breakdown["penalty_not_visualisable"] = -pen["not_visualisable"]
-        if t.get("_sources_loading", 1) == 0:
+        if t.get("sources") and t.get("_sources_loading", 1) == 0:
             breakdown["penalty_no_loading_source"] = -pen["no_loading_source"]
         if t["confidence"] == "low":
             breakdown["penalty_low_confidence"] = -pen["low_confidence"]

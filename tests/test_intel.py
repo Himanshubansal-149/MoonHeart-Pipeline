@@ -177,7 +177,7 @@ def test_research_ranking_uses_market_scores(settings, db, monkeypatch, yt):
     monkeypatch.setattr(h, "get_json", fake_get_json)
     from .test_pipeline import research_done
     _, r, _, job = research_done(settings, db)
-    assert "market_intelligence" in r.calls[0]["prompt"] and "category_ranking" in r.calls[0]["prompt"]
+    assert "youtube_evidence" in r.calls[0]["prompt"] and "newcomer_wins" in r.calls[0]["prompt"]
     sig = json.loads((settings.jobs_dir / job.id / "signals.json").read_text(encoding="utf-8"))
     assert sig["coverage"]["market"] and any("market" in c for c in sig["candidates"].values())
     rep = json.loads((settings.jobs_dir / job.id / "topics.json").read_text(encoding="utf-8"))

@@ -24,8 +24,8 @@ class Role:
 
 TEAM: list[Role] = [
     Role("research", "01-research.md", "finds 10 'how the world works' questions people 13-40 worldwide ask",
-         "niche, past titles, analytics insights", "topics.json; owner picks one",
-         "script needs: one sharp question, authoritative sources, an honest visual plan"),
+         "YouTube market evidence, past picks, earlier suggestions", "topics.json; owner picks one",
+         "script needs: one sharp question, the evidence behind it, an honest visual plan"),
     Role("script", "02-script.md", "writes a 600-900 word English explainer script for the chosen topic",
          "chosen topic + sources + owner's personal observation", "script.json with scenes and claims",
          "factcheck needs: every factual claim listed with its source; voice needs: speakable narration, "
