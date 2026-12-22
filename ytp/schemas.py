@@ -494,3 +494,84 @@ class BreakdownOutput(AgentEnvelope):
     weaknesses: list[str] = Field(min_length=1, max_length=6)
     remake: RemakeAdvice
     unknowns: list[str] = Field(min_length=1, max_length=6, description="what we could not see or hear")
+
+
+# ------------------------------------------------------------------ team: remaker
+Emotion = Literal["awe", "wonder", "curiosity", "suspense", "tension", "dread", "urgency", "calm", "warmth",
+                  "playful", "triumph", "sadness", "shock"]
+
+
+class Delivery(Strict):
+    """How the narrator performs the line: the emotional voice reads this."""
+    emotion: Emotion
+    pace: Literal["slow", "medium", "fast"]
+    emphasis: list[str] = Field(default_factory=list, max_length=4, description="words in the line to stress")
+    pause_after_s: float = Field(default=0.2, ge=0, le=1.5)
+
+
+class RemakeScene(Strict):
+    n: int = Field(ge=1)
+    start_s: float = Field(ge=0)
+    end_s: float = Field(gt=0)
+    beat: Literal["hook", "setup", "build", "turn", "payoff", "loop", "outro"]
+    narration: str = Field(default="", max_length=260, description="spoken English; empty for a silent beat")
+    delivery: Delivery
+    on_screen_text: str = Field(default="", max_length=60)
+    visual: str = Field(min_length=15, max_length=400, description="what we see; animated or generated only")
+    image_prompt: str = Field(min_length=20, max_length=600, description="prompt for an image/animation generator, 9:16")
+    motion: str = Field(min_length=5, max_length=200, description="camera move and animation in the scene")
+    sfx: str = Field(default="", max_length=120)
+    music_cue: Literal["intro", "build", "hold", "drop", "quiet", "silence", "resolve"]
+    fact_ids: list[str] = Field(default_factory=list, max_length=4)
+
+
+class StyleBible(Strict):
+    look: str = Field(min_length=20, max_length=400)
+    palette: list[str] = Field(min_length=3, max_length=6, description="hex colours like #0B1026")
+    typography: str = Field(min_length=10, max_length=200)
+    recurring: list[str] = Field(min_length=1, max_length=5, description="elements that stay the same across scenes")
+
+    @field_validator("palette")
+    @classmethod
+    def _hex(cls, v: list[str]) -> list[str]:
+        import re as _re
+        for c in v:
+            if not _re.fullmatch(r"#[0-9A-Fa-f]{6}", c):
+                raise ValueError(f"{c} is not a #RRGGBB colour")
+        return v
+
+
+class MusicPlan(Strict):
+    mood: str = Field(min_length=5, max_length=150)
+    genre: str = Field(min_length=3, max_length=80)
+    bpm: int = Field(ge=50, le=180)
+    energy_curve: str = Field(min_length=10, max_length=250)
+    source: Literal["royalty_free_library", "licensed_from_original"]
+
+
+class VoicePlan(Strict):
+    persona: str = Field(min_length=10, max_length=200, description="who is speaking and how, e.g. a hushed cinematic male narrator")
+    gender: Literal["male", "female"]
+    overall_emotion: Emotion
+
+
+class SourcedFact(Strict):
+    id: str = Field(pattern=r"^f\d{1,2}$")
+    statement: str = Field(min_length=10, max_length=250)
+    source_url: HttpUrl
+    source_name: str = Field(min_length=3, max_length=100)
+    quote: str = Field(min_length=10, max_length=300, description="the words on that page that support it")
+
+
+class RemakeOutput(AgentEnvelope):
+    based_on: str = Field(pattern=r"^[\w-]{11}$")
+    title: str = Field(min_length=10, max_length=70)
+    logline: str = Field(min_length=20, max_length=300)
+    why_better: list[str] = Field(min_length=2, max_length=6)
+    voice: VoicePlan
+    style: StyleBible
+    music: MusicPlan
+    scenes: list[RemakeScene] = Field(min_length=3, max_length=14)
+    facts: list[SourcedFact] = Field(default_factory=list, max_length=10)
+    loops: bool = Field(description="the last scene flows straight back into the first")
+    not_copied: list[str] = Field(min_length=1, max_length=6, description="what we deliberately did differently from the original")

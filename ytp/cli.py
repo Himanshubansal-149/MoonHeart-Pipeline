@@ -363,6 +363,18 @@ def cmd_breakdown(a):
     print(f"  report: {breakdowns_dir(s.root) / v['id'] / 'report.md'}")
 
 
+def cmd_remaker(a):
+    from .agents.base import Ctx
+    from .team.remaker import RemakerAgent, remakes_dir
+    s, db = _ctx()
+    r = RemakerAgent().run_on(Ctx(s, db, _runner(s)), video_id=a.id, force=a.again)
+    print(f"our Short: {r['title']}  ({r['seconds']:g} s, {len(r['scenes'])} scenes, {len(r['facts'])} sourced facts)")
+    print(f"  {r['logline']}")
+    for sc in r["scenes"]:
+        print(f"  {sc['n']:>2}. {sc['start_s']:>4g}-{sc['end_s']:<4g}s [{sc['delivery']['emotion']}] {sc['narration']}")
+    print(f"  script: {remakes_dir(s.root) / r['based_on'] / 'script.md'}")
+
+
 def cmd_intel(a):
     from pathlib import Path
     from .config import load_settings
@@ -473,6 +485,10 @@ def main(argv=None):
     bd.add_argument("--id", help="another video from the latest top 10 instead of the best pick")
     bd.add_argument("--again", action="store_true", help="redo it even if it was already broken down")
     bd.set_defaults(f=cmd_breakdown)
+    rm = sub.add_parser("remaker", help="Remaker: write our own better Short from the latest breakdown")
+    rm.add_argument("--id", help="remake another broken-down video instead of the latest")
+    rm.add_argument("--again", action="store_true", help="write it again even if it exists")
+    rm.set_defaults(f=cmd_remaker)
     it = sub.add_parser("intel", help="market scan: scan now, pull the cloud's results, or show them")
     it.add_argument("action", choices=["scan", "pull", "show"])
     it.add_argument("--store", help="folder to keep the data in (default data/intel)")

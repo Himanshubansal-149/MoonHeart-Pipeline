@@ -106,7 +106,7 @@
 
 <script>
 "use strict";
-const TABS = [["home", "Home"], ["shorts", "Top Shorts"], ["market", "Market insights"], ["channel", "My channel"], ["agents", "Agents"],
+const TABS = [["home", "Home"], ["shorts", "Top Shorts"], ["remake", "Our next Short"], ["market", "Market insights"], ["channel", "My channel"], ["agents", "Agents"],
               ["videos", "Videos in progress"], ["talk", "Team conversation"]];
 let tab = (location.hash.slice(1).split("/")[0]) || "home", home = null;
 
@@ -519,6 +519,44 @@ async function viewShorts(v) {
   if (bb) bb.onclick = e => doAct(e.target, "breakdown/run", null, "Starting…");
 }
 
+/* ---------------- Our next Short: the Remaker's script and storyboard ---------------- */
+async function viewRemake(v) {
+  const d = await api("remake"), r = d.remake, busy = d.busy.remaker;
+  const btn = label => `<button class="btn small" id="b-remake" ${busy ? "disabled" : ""}>${busy ? "Writing…" : label}</button>`;
+  if (!d.breakdown) { v.innerHTML = `<div class="note">The Breakdown has not taken a Short apart yet. Go to <b>Top Shorts</b> first.</div>`; return; }
+  const fresh = r && r.based_on === d.breakdown.id;
+  if (!fresh) {
+    v.innerHTML = `<div class="card"><div class="row"><b>Remaker</b><span class="small muted">ready to write our own version of “${esc(d.breakdown.title)}”</span>
+      <div class="spacer"></div>${btn("Write our Short now")}</div>
+      <div class="small muted" style="margin-top:4px">It finds a real source for every fact, so it takes 5 to 10 minutes.</div></div>`;
+  } else {
+    const facts = Object.fromEntries(r.facts.map(f => [f.id, f])), st = r.style, mu = r.music;
+    v.innerHTML = `<div class="card you"><div class="row"><h2 style="margin:0">${esc(r.title)}</h2><div class="spacer"></div>${btn("Write it again")}</div>
+      <p>${esc(r.logline)}</p>
+      <div class="row small"><span class="pill plain">${r.seconds} s</span><span class="pill plain">${r.scenes.length} scenes</span>
+        <span class="pill plain">${r.facts.length} sourced facts</span>${r.loops ? '<span class="pill plain">loops</span>' : ""}
+        <span class="muted">remake of <a href="${esc(r.original.url)}" target="_blank" rel="noopener">${esc(r.original.title)}</a> · written ${ago(r.at)}</span></div></div>
+    <div class="grid2">
+      <div class="card"><h3>Why ours is better</h3><ul>${r.why_better.map(x => `<li>${esc(x)}</li>`).join("")}</ul>
+        <h3>Not copied</h3><ul class="small">${r.not_copied.map(x => `<li>${esc(x)}</li>`).join("")}</ul></div>
+      <div class="card"><h3>Voice</h3><p>${esc(r.voice.persona)} <span class="small muted">(${esc(r.voice.gender)}, ${esc(r.voice.overall_emotion)})</span></p>
+        <h3>Look</h3><p class="small">${esc(st.look)}</p>
+        <div class="row">${st.palette.map(c => `<span title="${esc(c)}" style="display:inline-block;width:26px;height:26px;border-radius:6px;border:1px solid var(--line);background:${/^#[0-9A-Fa-f]{6}$/.test(c) ? c : "transparent"}"></span>`).join("")}</div>
+        <p class="small"><span class="muted">Text:</span> ${esc(st.typography)}<br><span class="muted">Always on screen:</span> ${st.recurring.map(esc).join("; ")}</p>
+        <h3>Music</h3><p class="small">${esc(mu.mood)}: ${esc(mu.genre)}, ${mu.bpm} BPM. ${esc(mu.energy_curve)}<br><span class="muted">${mu.source === "royalty_free_library" ? "from our royalty-free library" : "licensed from the original"}</span></p></div></div>
+    <h2>Scene by scene</h2>
+    ${r.scenes.map(s => `<div class="card" style="margin-bottom:8px">
+      <div class="row"><b>${s.n}. ${s.start_s}–${s.end_s} s · ${esc(s.beat)}</b>${s.on_screen_text ? `<span class="pill">${esc(s.on_screen_text)}</span>` : ""}
+        <span class="small muted">music: ${esc(s.music_cue)}${s.sfx ? " · sound: " + esc(s.sfx) : ""}</span></div>
+      ${s.narration ? `<p style="font-size:1.1em">“${esc(s.narration)}”</p><p class="small muted">voice: ${esc(s.delivery.emotion)}, ${esc(s.delivery.pace)}${s.delivery.emphasis.length ? ", stress “" + s.delivery.emphasis.map(esc).join("”, “") + "”" : ""}${s.delivery.pause_after_s ? ", pause " + s.delivery.pause_after_s + " s" : ""}</p>` : `<p class="small muted">(no voice: music and visuals only)</p>`}
+      <p class="small"><span class="muted">We see:</span> ${esc(s.visual)}<br><span class="muted">Motion:</span> ${esc(s.motion)}</p>
+      ${s.fact_ids.map(i => facts[i] ? `<p class="small">📚 ${esc(facts[i].statement)}: <a href="${esc(facts[i].source_url)}" target="_blank" rel="noopener">${esc(facts[i].source_name)}</a></p>` : "").join("")}
+      <details><summary class="small">Animation prompt</summary><pre>${esc(s.image_prompt)}</pre></details></div>`).join("")}
+    ${r.facts.length ? `<div class="card"><h3>Sources</h3>${r.facts.map(f => `<p class="small"><b>${esc(f.id)}</b> ${esc(f.statement)}: <a href="${esc(f.source_url)}" target="_blank" rel="noopener">${esc(f.source_name)}</a><br><span class="muted">“${esc(f.quote)}”</span></p>`).join("")}</div>` : ""}`;
+  }
+  $("#b-remake").onclick = e => doAct(e.target, "remaker/run", null, "Starting…");
+}
+
 function breakdownBlock(b, best, busy) {
   const btn = (label) => `<button class="btn small" id="b-break" ${busy ? "disabled" : ""}>${busy ? "Breaking it down…" : label}</button>`;
   if (!b || b.video.id !== best.id)
@@ -680,7 +718,7 @@ async function viewTalk(v) {
   $("#who").onchange = draw; $("#open").onchange = draw; draw();
 }
 
-const VIEWS = {home: viewHome, shorts: viewShorts, market: viewMarket, channel: viewChannel, agents: viewAgents, videos: viewVideos, talk: viewTalk};
+const VIEWS = {home: viewHome, shorts: viewShorts, remake: viewRemake, market: viewMarket, channel: viewChannel, agents: viewAgents, videos: viewVideos, talk: viewTalk};
 $("#btn-reload").onclick = go;
 $("#btn-pause").onclick = e => doAct(e.target, home && home.paused ? "resume" : "pause");
 $("#btn-run").onclick = e => doAct(e.target, "run", null, "Starting…");

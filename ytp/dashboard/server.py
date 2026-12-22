@@ -158,7 +158,7 @@ def make_handler(s: Settings):
                 route = parts[1:] or [""]
                 simple = {"home": lambda: views.home(s, db), "market": lambda: views.market(s),
                           "deepdives": lambda: views.deepdives(s), "autopilot": lambda: views.autopilot_view(s, db),
-                          "voices": lambda: views.voices(s), "shorts": lambda: views.shorts(s),
+                          "voices": lambda: views.voices(s), "shorts": lambda: views.shorts(s), "remake": lambda: views.remake(s),
                           "channel": lambda: views.channel(s), "agents": lambda: views.agents(s, db),
                           "projects": lambda: views.projects(s, db), "conversation": lambda: views.conversation(db)}
                 if len(route) == 1 and route[0] in simple:
@@ -232,7 +232,7 @@ def make_handler(s: Settings):
                         return self._json({"error": str(e)}, 400)
                     finally:
                         intel_lock.release()
-                if route in ("api/scout/run", "api/picker/run", "api/breakdown/run"):
+                if route in ("api/scout/run", "api/picker/run", "api/breakdown/run", "api/remaker/run"):
                     return self._json({"result": views.team_run(s, route.split("/")[1])})
                 if route == "api/voice/choose":
                     return self._json({"result": views.voice_choose(s, body)})

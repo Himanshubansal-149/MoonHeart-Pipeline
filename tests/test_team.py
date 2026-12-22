@@ -255,3 +255,79 @@ def test_images_travel_inside_the_prompt(tmp_path):
     r._help = "--print --output-format --input-format --allowedTools --tools --disallowedTools"
     cmd = r.build_cmd([], 4, None, images=True)
     assert "stream-json" in cmd and "--verbose" in cmd and cmd[cmd.index("--tools") + 1] == ""
+
+
+# ---------------------------------------------------------------- remaker
+def scene(n, a, b, beat="build", narration="The oceans drain away and the seabed appears.", **kw):
+    return {"n": n, "start_s": a, "end_s": b, "beat": beat, "narration": narration,
+            "delivery": {"emotion": "suspense", "pace": "medium", "emphasis": ["oceans"], "pause_after_s": 0.3},
+            "on_screen_text": "", "visual": "An animated blue Earth on a dark starfield", "motion": "slow push in",
+            "image_prompt": "stylised 3D animated Earth, deep blue oceans, glowing rim, 9:16 vertical",
+            "music_cue": "build", "fact_ids": [], **kw}
+
+
+def remake_answer(vid, **over):
+    a = {"based_on": vid, "title": "Deleting Earth One Thing at a Time 🌍",
+         "logline": "One animated Earth loses one thing at a time, ending on the Sun going dark.",
+         "why_better": ["every loss has a true consequence", "it escalates to the biggest loss"],
+         "voice": {"persona": "hushed cinematic male narrator, awe then dread", "gender": "male",
+                   "overall_emotion": "awe"},
+         "style": {"look": "glossy stylised 3D animation on deep black space", "palette": ["#0B1026", "#2E7DFF", "#FFC531"],
+                   "typography": "heavy rounded sans, white with one yellow word", "recurring": ["the same animated Earth"]},
+         "music": {"mood": "dark wonder", "genre": "cinematic ambient", "bpm": 80,
+                   "energy_curve": "quiet start, builds to a drop at the Sun", "source": "royalty_free_library"},
+         "scenes": [scene(1, 0, 3, "hook", "What if Earth lost its oceans tonight?", on_screen_text="No oceans? 🌊"),
+                    scene(2, 3, 12, fact_ids=["f1"]),
+                    scene(3, 12, 20, "payoff", "Sunlight takes about eight minutes to reach the oceans.", fact_ids=["f1"])],
+         "facts": [{"id": "f1", "statement": "Sunlight takes about 8 minutes to reach Earth",
+                    "source_url": "https://science.nasa.gov/sun/facts/", "source_name": "NASA Science",
+                    "quote": "light from the Sun takes about 8 minutes to reach Earth"}],
+         "loops": True, "not_copied": ["our own wording and art"], "messages": [], "self_check": []}
+    a.update(over)
+    return a
+
+
+@pytest.fixture
+def broken_down(picked, db):
+    from ytp.team import breakdown
+    settings, best, _ = picked
+    breakdown.BreakdownAgent().run_on(Ctx(settings, db, FakeRunner([breakdown_answer(best)])), now=NOW)
+    return settings, best
+
+
+def test_remaker_checks_and_saves(broken_down, db, monkeypatch):
+    from ytp.team import remaker
+    settings, best = broken_down
+    checked = []
+    monkeypatch.setattr(http, "check_url", lambda u, timeout=12: checked.append(u) or ("missing" if "gone" in u else "ok"))
+    bad = remake_answer(best, title="What if a black hole hit Earth part 0?",
+        scenes=[scene(1, 0, 6, "build", "EARTH : Without Water and the seabed appears now"),
+                scene(2, 6, 7, narration="one two three four five six seven eight nine ten", fact_ids=["f9"]),
+                scene(3, 9, 70, visual="real NASA photos of the Earth from orbit")],
+        facts=[{"id": "f1", "statement": "Sunlight takes about 8 minutes", "source_url": "https://www.youtube.com/watch?v=x",
+                "source_name": "YouTube", "quote": "light takes about 8 minutes"},
+               {"id": "f2", "statement": "The Moon is 384,400 km away", "source_url": "https://example.org/gone",
+                "source_name": "Example", "quote": "384,400 km from Earth"}])
+    r = FakeRunner([bad, remake_answer(best)])
+    out = remaker.RemakerAgent().run_on(Ctx(settings, db, r), now=NOW)
+    fix = r.calls[1]["prompt"]
+    for words in ("no gap", "must be 12 to 45 s", "must be the hook", "cannot be said well", "emphasis words",
+                  "not in `facts`", "not used by any scene", "not a fact source", "does not open",
+                  "copied from the original", "animated or generated only"):
+        assert words in fix, words
+    assert r.calls[0]["tools"] == ["WebSearch", "WebFetch"]
+    assert "Earth lost its water" in r.calls[0]["prompt"] or "breakdown" in r.calls[0]["prompt"]
+    d = settings.root / "data" / "remakes" / best
+    assert out["title"].startswith("Deleting Earth") and out["seconds"] == 20
+    md = (d / "script.md").read_text(encoding="utf-8")
+    assert "What if Earth lost its oceans tonight?" in md and "science.nasa.gov" in md
+    assert remaker.latest(settings.root)["based_on"] == best
+    again = FakeRunner([])
+    assert remaker.RemakerAgent().run_on(Ctx(settings, db, again))["at"] == out["at"] and again.calls == []
+
+
+def test_remaker_needs_a_breakdown(settings, db):
+    from ytp.agents.base import AgentFailed
+    from ytp.team import remaker
+    with pytest.raises(AgentFailed, match="Breakdown has not"):
+        remaker.RemakerAgent().run_on(Ctx(settings, db, FakeRunner([])))
