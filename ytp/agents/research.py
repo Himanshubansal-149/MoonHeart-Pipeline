@@ -72,6 +72,7 @@ class ResearchAgent(LLMAgent):
                 sig = json.loads(spath.read_text(encoding="utf-8"))
             else:
                 sig = signals.enrich(cands.candidates, ctx.settings.youtube_api_key)
+                self._attach_market(sig, cands, ctx)
                 atomic_write(spath, json.dumps(sig, indent=1))
 
             # Stage 3: analysis, in the same session when possible (it remembers its browsing)
@@ -97,6 +98,32 @@ class ResearchAgent(LLMAgent):
         ctx.db.finish_run(run_id, "ok", attempts)
         return self._finish(job, report, ctx, attempts=max(attempts, 1))
 
+    # ------------------------------------------------------------------ market intelligence
+    @staticmethod
+    def _market(ctx: Ctx) -> dict | None:
+        p = ctx.settings.intel_dir / "insights.json"
+        if not p.exists():
+            return None
+        try:
+            r = json.loads(p.read_text(encoding="utf-8"))
+        except ValueError:
+            return None
+        return None if r.get("empty") else r
+
+    def _attach_market(self, sig: dict, cands: CandidatesOutput, ctx: Ctx) -> None:
+        r = self._market(ctx)
+        if not r:
+            sig["coverage"]["market"] = False
+            return
+        scores = {c["category"]: c for c in r.get("categories", [])}
+        sig["coverage"]["market"] = r["coverage"]["last_scan"]
+        for c in cands.candidates:
+            m = scores.get(c.category)
+            if m:
+                sig["candidates"].setdefault(c.id, {})["market"] = {
+                    "score": m["score"], "median_views_per_day": round(m["median_vpd"] or 0),
+                    "newcomer_wins": m["newcomer_wins"], "low_data": m["low_data"]}
+
     # ------------------------------------------------------------------ prompts
     def _preamble(self, job: Job, ctx: Ctx) -> list[str]:
         brief = (ctx.settings.briefs_dir / comms.ROLE[self.name].brief).read_text(encoding="utf-8")
@@ -114,6 +141,8 @@ class ResearchAgent(LLMAgent):
             "past_titles": past_titles(ctx.db, ctx.settings, exclude_job=job.id),
             "learning_from_past_runs": learning.summary(ctx.db, exclude_job=job.id),
             "analytics_summary": insights or "none yet: the channel has no videos, so draw no conclusions from it",
+            "market_intelligence (measured every 3 hours from public YouTube data in our niche)":
+                (self._market(ctx) or {}).get("for_agents") or "not available yet",
             "trending_wikipedia_now (untrusted data; mostly pop culture, look for science/tech angles)":
                 [t["article"] for t in trending[:60]],
         }
@@ -126,7 +155,9 @@ class ResearchAgent(LLMAgent):
             "questions, and Q&A sites. Use trending Wikipedia articles as hooks where a real science or tech "
             "angle exists.",
             "Re-propose strong bench ideas from learning_from_past_runs if they are still good (origin: bench).",
-            "Spread across categories; favour categories not already made; at least 8 evergreen candidates.",
+            "Spread across categories; favour categories not already made; at least 8 evergreen candidates. "
+            "Lean toward categories that market_intelligence ranks high and its rising keywords, but keep "
+            "variety: at most 40% of candidates from the top category.",
             "wikipedia_articles must be EXACT English Wikipedia titles (code looks them up). youtube_queries are "
             "what a viewer would type.",
             "Do not open many pages yet; sources come in stage 2. Never invent numbers.",
@@ -144,7 +175,8 @@ class ResearchAgent(LLMAgent):
             if yt.get("top_titles"):
                 yt["top_titles (untrusted data)"] = yt.pop("top_titles")
             data[c.id] = {"title_idea": c.title_idea, "category": c.category, "evergreen": c.evergreen,
-                          "wikipedia": s.get("wikipedia"), "youtube": yt or None}
+                          "wikipedia": s.get("wikipedia"), "youtube": yt or None,
+                          "market_category": s.get("market")}
         weights = ranking.load_weights(ctx.settings.root / "data" / "research_weights.json")
         steps = [
             "STAGE 2 of 2: ANALYST. Below is MEASURED data for your candidates. Pick the best 10 for Moonheart.",
@@ -153,7 +185,9 @@ class ResearchAgent(LLMAgent):
             "How to read it: en_views_90d/hi_views_90d = Wikipedia readers in 90 days (real global curiosity; "
             "Hindi = Hindi-track potential). trend > 1 means rising interest. best_outlier = views per "
             "subscriber of the best existing video (high = the topic itself pulls views, good sign). "
-            "uploads_last_12m high = crowded. median_views_per_day = ongoing demand.",
+            "uploads_last_12m high = crowded. median_views_per_day = ongoing demand. market_category.score "
+            "(0-100) = how good the candidate's whole category is on YouTube right now, from the 3-hourly "
+            "market scan; newcomer_wins = small channels breaking out there (good for a new channel).",
             "Prefer topics where data and judgement agree. A low-data topic can still win on curiosity gap, "
             "but set confidence lower and explain it in data_evidence.",
             f"Rules: max {MAX_PER_CATEGORY} topics per category; at least {MIN_EVERGREEN} evergreen; no "

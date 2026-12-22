@@ -1,0 +1,366 @@
+"""Human-readable views for the dashboard: what the agents are doing, how the channel is doing,
+what the market says. No ids, no file paths, no session numbers."""
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+from .. import comms
+from ..config import Settings
+from ..db import DB
+from ..intel import store as istore
+from ..youtube import auth as yauth
+from ..youtube.sync import load_snapshot
+
+FRIENDLY = {
+    "research": ("Researcher", "Finds the 10 best topics using real demand data"),
+    "script": ("Writer", "Writes the English script for the topic you pick"),
+    "factcheck": ("Fact-checker", "Checks every claim, number and source on its own"),
+    "voice": ("Narrator", "Records the English and Hindi voice-over"),
+    "visuals": ("Visual designer", "Makes the diagrams, animations and thumbnail"),
+    "editor": ("Video editor", "Puts voice, visuals and captions together into the video"),
+    "qa": ("Quality checker", "Watches the finished video and blocks anything not good enough"),
+    "publisher": ("Publisher", "Uploads the video privately once you approve it"),
+    "analytics": ("Analyst", "Measures each video at 2, 7 and 28 days and teaches the team"),
+}
+PHASE_OF = {"research": 1, "script": 1, "factcheck": 2, "voice": 2, "visuals": 2, "editor": 2,
+            "qa": 3, "publisher": 3, "analytics": 4}
+STAGES = [("topic", "Finding topics"), ("researched", "Topic chosen"), ("scripted", "Script written"),
+          ("checked", "Facts checked"), ("rendered", "Video made"), ("qa_passed", "Quality passed"),
+          ("approved", "You approved"), ("uploaded", "Uploaded"), ("measured", "Measured")]
+STAGE_INDEX = {k: i for i, (k, _) in enumerate(STAGES)}
+AGENT_FOR_STATE = {"topic": "research", "researched": "script", "scripted": "factcheck",
+                   "checked": "voice", "rendered": "qa", "approved": "publisher", "uploaded": "analytics"}
+WHO = {"owner": "You", "all": "Everyone", **{k: v[0] for k, v in FRIENDLY.items()}}
+
+
+def _rows(db: DB, sql: str, *args) -> list[dict]:
+    return [dict(r) for r in db.conn.execute(sql, args).fetchall()]
+
+
+def _data(row) -> dict:
+    try:
+        return json.loads(row["data"]) if row["data"] else {}
+    except ValueError:
+        return {}
+
+
+def built_agents() -> set[str]:
+    from ..agents import PHASE_AGENTS
+    return {cls.name for classes in PHASE_AGENTS.values() for cls in classes}
+
+
+def _project_title(job: dict, d: dict) -> str:
+    if d.get("chosen_title"):
+        return d["chosen_title"]
+    when = job["created_at"][:10]
+    return f"New video — choosing a topic (started {when})"
+
+
+def _waiting(state: str, d: dict, s: Settings, reason: str | None) -> tuple[str, bool]:
+    """(what happens next, is it waiting for the owner?)"""
+    built = built_agents()
+    if state == "failed":
+        return f"Stopped: {reason or 'an agent failed'}. Use Retry when you are ready.", True
+    if state == "rejected":
+        return f"Rejected: {reason or ''}", False
+    if state == "researched" and not d.get("chosen_topic"):
+        return "Waiting for you: pick one of the 10 topics", True
+    if state == "qa_passed":
+        return "Waiting for you: watch and approve the video", True
+    if state == "measured":
+        return "Finished — results feed the next videos", False
+    agent = AGENT_FOR_STATE.get(state)
+    if agent and agent not in built:
+        return f"Next: {FRIENDLY[agent][0]} (being built — phase {PHASE_OF[agent]})", False
+    if agent:
+        return f"Next: {FRIENDLY[agent][0]} — starts on the next run", False
+    return "", False
+
+
+def projects(s: Settings, db: DB) -> list[dict]:
+    out = []
+    for r in _rows(db, "SELECT * FROM jobs ORDER BY created_at DESC"):
+        d = _data(r)
+        state = r["state"]
+        stage = STAGE_INDEX.get(r["prev_state"] if state in ("failed", "rejected") else state, 0)
+        nxt, needs_you = _waiting(state, d, s, r["reason"])
+        running = db.conn.execute("SELECT agent FROM agent_runs WHERE job_id=? AND status='running' "
+                                  "AND ended_at IS NULL ORDER BY id DESC LIMIT 1", (r["id"],)).fetchone()
+        if running:
+            nxt = f"{FRIENDLY.get(running[0], (running[0],))[0]} is working on it now"
+        out.append({"key": r["id"], "title": _project_title(r, d), "stage": stage, "stage_name": STAGES[stage][1],
+                    "state": state, "next": nxt, "needs_you": needs_you, "working": bool(running),
+                    "updated": r["updated_at"], "started": r["created_at"]})
+    return out
+
+
+def _topics(s: Settings, job_id: str) -> list[dict]:
+    p = s.jobs_dir / job_id / "topics.json"
+    try:
+        rep = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    out = []
+    for i, t in enumerate(rep.get("topics", []), 1):
+        m = (t.get("measured") or {})
+        wk = m.get("wikipedia") or {}
+        out.append({"n": i, "title": t.get("title_idea"), "question": t.get("question"),
+                    "category": t.get("category"), "score": t.get("rank_score"),
+                    "why_now": t.get("why_now"), "hook": t.get("hook"),
+                    "who": t.get("who_is_curious"), "risks": t.get("risks") or t.get("flop_risk"),
+                    "evergreen": t.get("evergreen"),
+                    "readers_90d": wk.get("en_views_90d"), "hindi_readers_90d": wk.get("hi_views_90d"),
+                    "sources": [x.get("url") if isinstance(x, dict) else x for x in (t.get("sources") or [])][:5],
+                    "data_evidence": t.get("data_evidence")})
+    return out
+
+
+def _script(s: Settings, job_id: str) -> dict | None:
+    p = s.jobs_dir / job_id / "script.json"
+    try:
+        sc = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    scenes = sc.get("scenes", [])
+    words = sum(len(x.get("narration", "").split()) for x in scenes)
+    return {"titles": sc.get("title_options", []), "description": sc.get("description"),
+            "minutes": round(words / 150, 1), "words": words, "structure": sc.get("structure_label"),
+            "scenes": [{"narration": x.get("narration"), "visual": x.get("on_screen_visual")} for x in scenes],
+            "misconception": sc.get("misconception")}
+
+
+def exchanges(s: Settings, job_id: str, agent: str | None = None) -> list[dict]:
+    """Each LLM exchange: what the agent was asked, what it answered, whether code accepted it."""
+    d = s.jobs_dir / job_id / "trace"
+    out = []
+    for p in sorted(d.glob("*.json")) if d.exists() else []:
+        try:
+            t = json.loads(p.read_text(encoding="utf-8"))
+        except ValueError:
+            continue
+        if agent and t.get("agent") != agent:
+            continue
+        meta = t.get("meta") or {}
+        out.append({"agent": WHO.get(t.get("agent"), t.get("agent")), "at": t.get("at"),
+                    "step": "Fixing its answer" if t.get("kind") == "repair" else
+                            {"CandidatesOutput": "Brainstorming ideas", "TopicsOutput": "Analysing the data",
+                             "ScriptOutput": "Writing the script"}.get(t.get("kind"), "Working"),
+                    "accepted": bool(t.get("valid")), "why_sent_back": t.get("validation_errors"),
+                    "seconds": round((meta.get("duration_ms") or 0) / 1000) or None,
+                    "asked": t.get("prompt"), "answered": t.get("response")})
+    return out
+
+
+def project(s: Settings, db: DB, key: str) -> dict | None:
+    row = db.conn.execute("SELECT * FROM jobs WHERE id=?", (key,)).fetchone()
+    if not row:
+        return None
+    d = _data(row)
+    base = next((p for p in projects(s, db) if p["key"] == key), None)
+    timeline = [{"what": f"{STAGES[STAGE_INDEX[t['to_state']]][1]}" if t["to_state"] in STAGE_INDEX
+                 else t["to_state"].capitalize(), "by": WHO.get(t["actor"], t["actor"].capitalize()),
+                 "at": t["at"], "note": t["reason"]}
+                for t in _rows(db, "SELECT * FROM transitions WHERE job_id=? ORDER BY id", key)]
+    return {**base, "chosen_topic": d.get("chosen_topic"), "your_note": d.get("owner_observation"),
+            "timeline": timeline, "topics": _topics(s, key), "script": _script(s, key),
+            "conversation": conversation(db, key), "exchanges": exchanges(s, key)}
+
+
+def conversation(db: DB, job_id: str | None = None, limit: int = 300) -> list[dict]:
+    if job_id:
+        rows = _rows(db, "SELECT * FROM messages WHERE job_id=? ORDER BY id", job_id)
+    else:
+        rows = _rows(db, "SELECT * FROM messages ORDER BY id DESC LIMIT ?", limit)
+    titles = {r["id"]: _project_title(r, _data(r)) for r in _rows(db, "SELECT * FROM jobs")}
+    kinds = {"question": "asks", "handoff": "hands over", "warning": "warns", "lesson": "lesson for everyone",
+             "answer": "answers", "request": "asks for", "note": "notes"}
+    return [{"from": WHO.get(m["sender"], m["sender"].capitalize()), "to": WHO.get(m["recipient"], m["recipient"].capitalize()),
+             "kind": kinds.get(m["kind"], m["kind"]), "text": m["body"], "at": m["created_at"],
+             "open": m["resolved_at"] is None and m["recipient"] == "owner", "answer": m["resolution"],
+             "video": titles.get(m["job_id"]) if m["job_id"] else "All videos", "id": m["id"]} for m in rows]
+
+
+def agents(s: Settings, db: DB) -> list[dict]:
+    built = built_agents()
+    titles = {r["id"]: _project_title(r, _data(r)) for r in _rows(db, "SELECT * FROM jobs")}
+    out = []
+    for role in comms.TEAM:
+        name, does = FRIENDLY.get(role.name, (role.name, role.does))
+        runs = _rows(db, "SELECT * FROM agent_runs WHERE agent=? ORDER BY id DESC", role.name)
+        last = runs[0] if runs else None
+        if role.name not in built:
+            status, line = "planned", f"Being built (phase {PHASE_OF[role.name]})"
+        elif last and last["status"] == "running" and not last["ended_at"]:
+            status, line = "working", f"Working on “{titles.get(last['job_id'], 'a video')}”"
+        elif last and last["status"] == "ok":
+            status, line = "idle", f"Last finished “{titles.get(last['job_id'], 'a video')}”"
+        elif last:
+            status, line = "problem", f"Last run failed: {(last['detail'] or last['status'])[:160]}"
+        else:
+            status, line = "idle", "Ready — has not run yet"
+        latest = exchanges(s, last["job_id"], role.name)[-1:] if last else []
+        sent = db.conn.execute("SELECT COUNT(*) FROM messages WHERE sender=?", (role.name,)).fetchone()[0]
+        got = db.conn.execute("SELECT COUNT(*) FROM messages WHERE recipient IN (?, 'all')", (role.name,)).fetchone()[0]
+        brief = s.briefs_dir / role.brief
+        out.append({"key": role.name, "name": name, "does": does, "status": status, "line": line,
+                    "last_at": (last or {}).get("ended_at") or (last or {}).get("started_at"),
+                    "runs": len(runs), "ok": sum(1 for r in runs if r["status"] == "ok"),
+                    "failed": sum(1 for r in runs if r["status"] not in ("ok", "running")),
+                    "takes_in": role.consumes, "gives_out": role.produces, "messages_sent": sent,
+                    "messages_received": got, "kept_apart_from": [WHO.get(x, x) for x in sorted(comms.INDEPENDENCE.get(role.name, []))],
+                    "latest_exchange": latest[0] if latest else None,
+                    "instructions": brief.read_text(encoding="utf-8") if brief.exists() else ""})
+    st = istore.read_json(s.intel_dir / "status.json") or {}
+    out.insert(0, {"key": "market", "name": "Market scanner", "does": "Every 3 hours, measures what is working on "
+                   "YouTube in our niche and throws away what is irrelevant", "status": "problem" if st.get("problem") and not st.get("ok") else ("idle" if st else "planned"),
+                   "line": (st.get("problem") if st.get("problem") else f"Last scan kept {st.get('kept', 0)} of {st.get('seen', 0)} videos") if st else "Waiting for its first scan",
+                   "last_at": st.get("at"), "runs": None, "takes_in": "public YouTube data",
+                   "gives_out": "category ranking, format lessons, recommendations", "latest_exchange": None,
+                   "instructions": "", "kept_apart_from": []})
+    return out
+
+
+def channel(s: Settings) -> dict:
+    """Our channel: signed-in analytics when connected, else public numbers from the market scan."""
+    snap = load_snapshot(s)
+    intel = istore.read_json(s.intel_dir / "insights.json") or {}
+    own = (intel.get("own") or {})
+    out = {"connected": yauth.status(s), "synced_at": (snap or {}).get("synced_at"),
+           "errors": (snap or {}).get("errors") or {}, "public": own.get("latest"), "history": own.get("history", [])}
+    if snap:
+        ch = snap.get("channel") or {}
+        sn, st = ch.get("snippet") or {}, ch.get("statistics") or {}
+        br = (ch.get("brandingSettings") or {}).get("channel") or {}
+        titles = {v["id"]: v["snippet"]["title"] for v in snap.get("videos") or []}
+        out.update({
+            "name": sn.get("title"), "handle": sn.get("customUrl"),
+            "picture": ((sn.get("thumbnails") or {}).get("medium") or (sn.get("thumbnails") or {}).get("default") or {}).get("url"),
+            "subscribers": st.get("subscriberCount"), "views": st.get("viewCount"), "video_count": st.get("videoCount"),
+            "last_28": snap.get("totals_28d") or {}, "lifetime": snap.get("totals_lifetime") or {},
+            "daily": snap.get("daily") or [], "countries": snap.get("countries") or [],
+            "traffic": snap.get("traffic_sources") or [], "devices": snap.get("devices") or [],
+            "videos": [{"title": v["snippet"]["title"], "url": f"https://youtu.be/{v['id']}",
+                        "published": v["snippet"].get("publishedAt"), "privacy": v.get("status", {}).get("privacyStatus"),
+                        "views": v.get("statistics", {}).get("viewCount"), "likes": v.get("statistics", {}).get("likeCount"),
+                        "comments": v.get("statistics", {}).get("commentCount")} for v in snap.get("videos") or []],
+            "top_videos": [{**r, "title": titles.get(r.get("video"), "A video")} for r in snap.get("top_videos") or []],
+            "playlists": [{"title": p["snippet"]["title"], "videos": p["contentDetails"]["itemCount"]}
+                          for p in snap.get("playlists") or []],
+            "keywords": br.get("keywords"), "description": sn.get("description"),
+        })
+    return out
+
+
+def market(s: Settings) -> dict:
+    d = s.intel_dir
+    pulled = d / ".pulled_at"
+    return {"insights": istore.read_json(d / "insights.json"), "status": istore.read_json(d / "status.json"),
+            "pulled_at": pulled.read_text(encoding="utf-8").strip() if pulled.exists() else None,
+            "has_key": bool(s.youtube_api_key)}
+
+
+def home(s: Settings, db: DB) -> dict:
+    ps = projects(s, db)
+    m = market(s)
+    ins = m["insights"] or {}
+    ch = channel(s)
+    open_q = [c for c in conversation(db) if c["open"]]
+    return {
+        "channel": {"name": ch.get("name") or s.channel_name, "subscribers": ch.get("subscribers") or (ch.get("public") or {}).get("subs"),
+                    "views": ch.get("views") or (ch.get("public") or {}).get("views"),
+                    "videos": ch.get("video_count") or (ch.get("public") or {}).get("videos"),
+                    "watch_minutes": (ch.get("lifetime") or {}).get("estimatedMinutesWatched"),
+                    "connected": ch["connected"]["token_file"], "picture": ch.get("picture")},
+        "needs_you": [p for p in ps if p["needs_you"]] , "questions": open_q,
+        "working": [p for p in ps if p["working"]], "projects": ps[:6],
+        "agents": [{k: a[k] for k in ("name", "status", "line", "last_at")} for a in agents(s, db)],
+        "market": None if not ins or ins.get("empty") else {
+            "coverage": ins["coverage"], "top": ins["categories"][:3], "recommendations": ins["recommendations"][:4]},
+        "market_status": m["status"], "paused": s.pause_file.exists(), "phase": s.phase,
+        "pipeline_running": pipeline_running(s),
+    }
+
+
+# ---------------------------------------------------------------- actions
+def pick(s: Settings, db: DB, key: str, n: int, why: str = "") -> str:
+    from ..learning import record_pick
+    from ..states import State
+    job = db.get_job(key)
+    if job.state != State.RESEARCHED:
+        raise ValueError("a topic can be picked only after research and before writing starts")
+    topics = json.loads((s.jobs_dir / key / "topics.json").read_text(encoding="utf-8"))["topics"]
+    if not 1 <= n <= len(topics):
+        raise ValueError(f"choose 1-{len(topics)}")
+    t = topics[n - 1]
+    db.update_data(key, chosen_topic=t, chosen_title=t["title_idea"])
+    rank = record_pick(db, key, t.get("candidate_id", ""), why)
+    if why or (rank and rank != 1):
+        db.post_message(None, "owner", "research", "lesson",
+                        f"Owner picked '{t['title_idea']}' (ranked #{rank} of {len(topics)})"
+                        + (f" because: {why}" if why else "") + ". Learn this taste.")
+    for m in _rows(db, "SELECT id FROM messages WHERE job_id=? AND recipient='owner' AND resolved_at IS NULL", key):
+        db.resolve_message(m["id"], f"picked: {t['title_idea']}")
+    return t["title_idea"]
+
+
+def reply(db: DB, msg_id: int, text: str) -> None:
+    row = db.conn.execute("SELECT * FROM messages WHERE id=?", (msg_id,)).fetchone()
+    if not row:
+        raise ValueError("that message no longer exists")
+    text = text.strip()[:2000]
+    if not text:
+        raise ValueError("write an answer first")
+    db.post_message(row["job_id"], "owner", row["sender"], "handoff",
+                    f"Owner's answer to your question \"{row['body'][:200]}\": {text}")
+    db.resolve_message(msg_id, text)
+
+
+def retry(db: DB, key: str) -> None:
+    db.retry(key)
+
+
+def note(db: DB, key: str, text: str) -> None:
+    text = text.strip()[:1000]
+    if not text:
+        raise ValueError("write something first")
+    db.update_data(key, owner_observation=text)
+    db.post_message(key, "owner", "script", "handoff", f"Owner's personal observation: {text}")
+
+
+def _run_lock(s: Settings) -> Path:
+    return s.root / "data" / "pipeline_run.pid"
+
+
+def pipeline_running(s: Settings) -> bool:
+    p = _run_lock(s)
+    if not p.exists():
+        return False
+    try:
+        pid = int(p.read_text().strip())
+    except ValueError:
+        return False
+    if sys.platform == "win32":
+        r = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH"], capture_output=True, text=True)
+        return str(pid) in r.stdout
+    try:
+        import os
+        os.kill(pid, 0)
+        return True
+    except OSError:
+        return False
+
+
+def start_pipeline(s: Settings) -> str:
+    if s.pause_file.exists():
+        raise ValueError("the pipeline is paused; resume it first")
+    if pipeline_running(s):
+        return "already running"
+    log = open(s.root / "logs" / "dashboard_run.log", "ab")
+    flags = subprocess.CREATE_NEW_PROCESS_GROUP if sys.platform == "win32" else 0
+    proc = subprocess.Popen([sys.executable, "-m", "ytp", "run"], cwd=s.root, stdout=log, stderr=log,
+                            stdin=subprocess.DEVNULL, creationflags=flags)
+    _run_lock(s).write_text(str(proc.pid))
+    return "started"

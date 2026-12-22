@@ -276,6 +276,38 @@ def cmd_dashboard(a):
     serve(port=a.port, open_browser=not a.no_browser)
 
 
+def cmd_intel(a):
+    from pathlib import Path
+    from .config import load_settings
+    from .intel import run as irun
+    s = load_settings()
+    d = Path(a.store).resolve() if a.store else s.intel_dir
+    if a.action == "scan":
+        st = irun.run_once(d, s.youtube_api_key, s.channel_id)
+        if st.get("problem") and not st["ok"]:
+            print("problem:", st["problem"])
+            sys.exit(1 if "kept" not in st else 0)
+        print(f"checked {st['seen']} videos, kept {st['kept']} relevant ones, used {st['quota_used']} quota units")
+        for e in st.get("errors", []):
+            print("  note:", e)
+    elif a.action == "pull":
+        print(irun.pull(s.root, d))
+    if a.action in ("show", "scan", "pull"):
+        import json
+        p = d / "insights.json"
+        r = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
+        if not r or r.get("empty"):
+            print("no market data yet")
+            return
+        c = r["coverage"]
+        print(f"\n{c['videos']} relevant videos, {c['channels']} channels, {len(c['countries'])} countries, "
+              f"{c['scans']} scans in 7 days ({c['discarded']} irrelevant discarded)")
+        for x in r["categories"][:5]:
+            print(f"  {x['score']:5.1f}  {x['label']}")
+        for x in r["recommendations"]:
+            print(" -", x["title"])
+
+
 def cmd_youtube(a):
     s, _ = _ctx()
     from .youtube.auth import NeedsLogin, login
@@ -296,6 +328,11 @@ def cmd_youtube(a):
 
 
 def main(argv=None):
+    for stream in (sys.stdout, sys.stderr):      # Hindi titles on a Windows console
+        try:
+            stream.reconfigure(errors="replace")
+        except (AttributeError, ValueError):
+            pass
     p = argparse.ArgumentParser(prog="ytp", description="MoonHeart YouTube pipeline")
     sub = p.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("run", help="advance every job as far as it can go")
@@ -326,6 +363,10 @@ def main(argv=None):
     db_ = sub.add_parser("dashboard", help="open the local dashboard in your browser")
     db_.add_argument("--port", type=int, default=8765); db_.add_argument("--no-browser", action="store_true")
     db_.set_defaults(f=cmd_dashboard)
+    it = sub.add_parser("intel", help="market scan: scan now, pull the cloud's results, or show them")
+    it.add_argument("action", choices=["scan", "pull", "show"])
+    it.add_argument("--store", help="folder to keep the data in (default data/intel)")
+    it.set_defaults(f=cmd_intel)
     yt = sub.add_parser("youtube", help="connect to your channel (login) or pull fresh data (sync)")
     yt.add_argument("action", choices=["login", "sync"]); yt.set_defaults(f=cmd_youtube)
     a = p.parse_args(argv)

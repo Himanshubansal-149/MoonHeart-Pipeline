@@ -21,6 +21,7 @@ class Settings:
     claude_bin: str | None = None
     claude_model: str | None = None
     youtube_api_key: str | None = field(default=None, repr=False)
+    channel_id: str | None = None
     llm_timeout_s: int = 1200
     secret_values: list[str] = field(default_factory=list, repr=False)
 
@@ -50,6 +51,10 @@ class Settings:
         return self.root / "data" / "insights.json"
 
     @property
+    def intel_dir(self) -> Path:
+        return self.root / "data" / "intel"
+
+    @property
     def log_file(self) -> Path:
         return self.root / "logs" / "pipeline.log"
 
@@ -75,8 +80,12 @@ def load_settings(root: Path | None = None) -> Settings:
         claude_bin=env.get("CLAUDE_BIN") or None,
         claude_model=env.get("CLAUDE_MODEL") or None,
         llm_timeout_s=int(env.get("LLM_TIMEOUT_S", "1200")),
-        youtube_api_key=env.get("YOUTUBE_API_KEY") or None,
+        # the cloud schedule has no .env: it passes these two as environment variables
+        youtube_api_key=env.get("YOUTUBE_API_KEY") or os.environ.get("YOUTUBE_API_KEY") or None,
+        channel_id=env.get("YTP_CHANNEL_ID") or os.environ.get("YTP_CHANNEL_ID") or None,
     )
+    if s.youtube_api_key and s.youtube_api_key not in env.values():
+        env["YOUTUBE_API_KEY"] = s.youtube_api_key      # so logs redact it too
     # Anything that looks secret is remembered only so logs can redact it.
     s.secret_values = [
         v for k, v in env.items()

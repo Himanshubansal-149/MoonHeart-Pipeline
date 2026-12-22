@@ -14,6 +14,7 @@ DEFAULT_WEIGHTS = {
     "measured": {
         "wiki_interest": 0.10, "wiki_hindi": 0.04, "wiki_trend": 0.04,
         "yt_outlier": 0.08, "yt_demand": 0.04, "yt_low_saturation": 0.04,
+        "market_category": 0.06,
     },
     "penalties": {"not_visualisable": 15, "no_loading_source": 10, "low_confidence": 5},
     "_note": "Edit freely. Weights are renormalised over the data available for each run.",
@@ -42,6 +43,7 @@ def measured_features(sig: dict) -> dict[str, float | None]:
         "yt_outlier": yt.get("best_outlier"),
         "yt_demand": yt.get("median_views_per_day"),
         "yt_low_saturation": -yt["uploads_last_12m"] if "uploads_last_12m" in yt else None,
+        "market_category": (sig.get("market") or {}).get("score"),   # 3-hourly market scan, 0-100
     }
 
 

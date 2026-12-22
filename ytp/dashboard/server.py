@@ -17,7 +17,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 from ..config import Settings, load_settings
 from ..db import DB
-from . import data
+from . import data, views
 
 HERE = Path(__file__).resolve().parent
 LOCAL_HOSTS = {"127.0.0.1", "localhost"}
@@ -26,6 +26,7 @@ ACTION_HEADER = "X-Ytp-Action"
 
 def make_handler(s: Settings):
     sync_lock = threading.Lock()
+    intel_lock = threading.Lock()
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "ytp-dashboard"
@@ -96,7 +97,7 @@ def make_handler(s: Settings):
                     pass                               # the YouTube tab shows any problem
                 finally:
                     sync_lock.release()
-            return self._redirect("/#youtube")
+            return self._redirect("/#channel")
 
         # ---- routes
         def do_GET(self):
@@ -113,6 +114,14 @@ def make_handler(s: Settings):
                     return self._send(404, b"not found", "text/plain")
                 db = self._db()
                 route = parts[1:] or [""]
+                simple = {"home": lambda: views.home(s, db), "market": lambda: views.market(s),
+                          "channel": lambda: views.channel(s), "agents": lambda: views.agents(s, db),
+                          "projects": lambda: views.projects(s, db), "conversation": lambda: views.conversation(db)}
+                if len(route) == 1 and route[0] in simple:
+                    return self._json(simple[route[0]]())
+                if len(route) == 2 and route[0] == "projects":
+                    p = views.project(s, db, route[1])
+                    return self._json(p) if p else self._json({"error": "that video project no longer exists"}, 404)
                 if route == ["overview"]:
                     return self._json(data.overview(s, db))
                 if route == ["youtube"]:
@@ -144,11 +153,56 @@ def make_handler(s: Settings):
             except Exception as e:  # show errors in the UI rather than dropping the connection
                 return self._json({"error": f"{e.__class__.__name__}: {e}"}, 500)
 
+        def _action(self, route: str, body: dict):
+            """New dashboard actions. Returns None when the route is not one of them."""
+            parts = route.split("/")
+            try:
+                if route == "api/run":
+                    return self._json({"result": views.start_pipeline(s)})
+                if route == "api/intel/pull":
+                    from ..intel import run as irun
+                    return self._json({"result": irun.pull(s.root, s.intel_dir)})
+                if route == "api/intel/scan":
+                    from ..intel import run as irun
+                    if not intel_lock.acquire(blocking=False):
+                        return self._json({"error": "a scan is already running"}, 409)
+                    try:
+                        st = irun.run_once(s.intel_dir, s.youtube_api_key, s.channel_id)
+                    finally:
+                        intel_lock.release()
+                    if st.get("problem") and not st.get("ok"):
+                        return self._json({"error": st["problem"]}, 400)
+                    return self._json({"result": f"kept {st['kept']} of {st['seen']} videos"})
+                if len(parts) == 4 and parts[1] == "projects" and parts[3] in ("pick", "note", "retry"):
+                    db = self._db()
+                    if parts[3] == "pick":
+                        return self._json({"result": views.pick(s, db, parts[2], int(body.get("n", 0)),
+                                                                str(body.get("why", ""))[:500])})
+                    if parts[3] == "note":
+                        views.note(db, parts[2], str(body.get("text", "")))
+                    else:
+                        views.retry(db, parts[2])
+                    return self._json({"result": "saved"})
+                if len(parts) == 4 and parts[1] == "messages" and parts[3] == "reply":
+                    views.reply(self._db(), int(parts[2]), str(body.get("text", "")))
+                    return self._json({"result": "sent"})
+            except (ValueError, KeyError) as e:
+                return self._json({"error": str(e).strip("'")}, 400)
+            return None
+
         def do_POST(self):
             if not self._local() or self.headers.get(ACTION_HEADER) != "1":
                 return self._send(403, b"forbidden", "text/plain")
             route = urlparse(self.path).path.strip("/")
             try:
+                length = min(int(self.headers.get("Content-Length") or 0), 20_000)
+                body = json.loads(self.rfile.read(length) or b"{}") if length else {}
+            except ValueError:
+                return self._json({"error": "bad request"}, 400)
+            try:
+                handled = self._action(route, body)
+                if handled is not None:
+                    return handled
                 if route == "api/pause":
                     return self._json({"paused": data.set_paused(s, True)})
                 if route == "api/resume":
@@ -191,6 +245,18 @@ def serve(port: int = 8765, open_browser: bool = True, settings: Settings | None
     print(f"MoonHeart dashboard: {url}   (Ctrl+C to stop)")
     if open_browser:
         threading.Timer(0.5, lambda: webbrowser.open(url)).start()
+
+    def keep_pulling():                     # cloud results arrive every 3 h; check every 30 min
+        from ..intel import run as irun
+        stop = threading.Event()
+        while not stop.wait(0 if not keep_pulling.started else 1800):
+            keep_pulling.started = True
+            try:
+                irun.pull(s.root, s.intel_dir)
+            except Exception:               # offline or no GitHub remote yet: try again later
+                pass
+    keep_pulling.started = False
+    threading.Thread(target=keep_pulling, daemon=True).start()
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:

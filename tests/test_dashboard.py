@@ -138,3 +138,58 @@ def test_callback_rejects_unknown_state_and_cancel(server, settings):
     assert not (settings.root / "secrets" / "youtube_token.json").exists()
     status, body = req(server, "GET", "/oauth/callback?error=access_denied")
     assert status == 400 and b"Cancel" in body
+
+
+# ---------------------------------------------------------------- plain-language views and actions
+def post(port, path, body=None):
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    raw = json.dumps(body or {}).encode()
+    c.request("POST", path, body=raw, headers={"X-Ytp-Action": "1", "Content-Type": "application/json",
+                                               "Content-Length": str(len(raw))})
+    r = c.getresponse()
+    return r.status, json.loads(r.read() or b"{}")
+
+
+def test_home_speaks_plainly(server):
+    status, body = req(server, "GET", "/api/home")
+    h = json.loads(body)
+    assert status == 200 and h["needs_you"][0]["next"] == "Waiting for you: pick one of the 10 topics"
+    names = [a["name"] for a in h["agents"]]
+    assert names[:3] == ["Market scanner", "Researcher", "Writer"]
+    assert next(a for a in h["agents"] if a["name"] == "Fact-checker")["status"] == "planned"
+    assert h["market"] is None
+
+
+def test_pick_note_and_reply_from_dashboard(server, settings, db):
+    key = json.loads(req(server, "GET", "/api/projects")[1])[0]["key"]
+    p = json.loads(req(server, "GET", f"/api/projects/{key}")[1])
+    assert len(p["topics"]) == 10 and p["exchanges"] and p["exchanges"][0]["asked"]
+    assert set(p["exchanges"][0]) == {"agent", "at", "step", "accepted", "why_sent_back", "seconds", "asked", "answered"}
+    assert post(server, f"/api/projects/{key}/pick", {"n": 99})[0] == 400
+    status, r = post(server, f"/api/projects/{key}/pick", {"n": 2, "why": "people ask me"})
+    assert status == 200 and r["result"] == p["topics"][1]["title"]
+    p = json.loads(req(server, "GET", f"/api/projects/{key}")[1])
+    assert p["title"] == r["result"] and "Writer" in p["next"]
+    assert post(server, f"/api/projects/{key}/note", {"text": "my phone buzzed seconds before"})[0] == 200
+    assert db.get_job(key).data["owner_observation"] == "my phone buzzed seconds before"
+    mid = db.post_message(key, "script", "owner", "question", "Metric or imperial units?")
+    assert post(server, f"/api/messages/{mid}/reply", {"text": "metric"})[0] == 200
+    convo = json.loads(req(server, "GET", "/api/conversation")[1])
+    assert any(m["from"] == "You" and "metric" in m["text"] for m in convo)
+
+
+def test_market_view_after_scan(server, settings, monkeypatch):
+    from ytp.intel import run as irun
+    from .test_intel import NOW, fake_youtube
+    from ytp.signals import http as h
+    monkeypatch.setattr(h, "get_json", fake_youtube(NOW))
+    irun.run_once(settings.intel_dir, "k", now=NOW)
+    m = json.loads(req(server, "GET", "/api/market")[1])
+    assert m["insights"]["coverage"]["videos"] == 8 and m["status"]["ok"]
+    home = json.loads(req(server, "GET", "/api/home")[1])
+    assert home["market"]["top"] and home["agents"][0]["line"].startswith("Last scan kept 8")
+
+
+def test_scan_now_without_key_says_so(server):
+    status, r = post(server, "/api/intel/scan")
+    assert status == 400 and "API key" in r["error"]

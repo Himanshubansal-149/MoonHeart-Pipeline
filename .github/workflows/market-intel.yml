@@ -1,0 +1,64 @@
+# Runs the market scan on GitHub's free servers every 3 hours, even when the laptop is off.
+# Results live on the `intel-data` branch (one fresh commit each time, so the repo never grows).
+# The laptop picks them up with the dashboard's "Get latest" button or `python -m ytp intel pull`.
+#
+# Needs one repository secret: YOUTUBE_API_KEY (Settings > Secrets and variables > Actions).
+# Optional repository variable: YTP_CHANNEL_ID (to track MoonHeart's own public numbers).
+name: Market intelligence (every 3 hours)
+
+on:
+  schedule:
+    - cron: "17 */3 * * *"      # 17 minutes past every third hour (UTC); GitHub may start a few minutes late
+  workflow_dispatch: {}          # "Run workflow" button for a manual run
+
+permissions:
+  contents: write
+
+concurrency:
+  group: market-intel
+  cancel-in-progress: false
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Load stored data
+        run: |
+          if git ls-remote --exit-code --heads origin intel-data > /dev/null; then
+            git fetch --depth=1 origin +intel-data:refs/remotes/origin/intel-data
+            git worktree add --detach store origin/intel-data
+          else
+            mkdir store
+          fi
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install
+        run: pip install --quiet "pydantic>=2.7" "python-dotenv>=1.0"
+
+      - name: Scan YouTube and analyse
+        env:
+          YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
+          YTP_CHANNEL_ID: ${{ vars.YTP_CHANNEL_ID }}
+        run: python -m ytp intel scan --store store
+
+      - name: Save results
+        if: always()
+        run: |
+          rm -rf publish && mkdir publish
+          cp -r store/. publish/ 2>/dev/null || true
+          rm -rf publish/.git
+          cd publish
+          git init -q -b intel-data
+          git config user.name "moonheart-scheduler"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -q -m "market scan $(date -u +%Y-%m-%dT%H:%MZ)" || exit 0
+          git push -q --force "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:intel-data
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
