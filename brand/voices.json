@@ -1,0 +1,13 @@
+{
+  "_note": "Narrator voices the owner approved on 2026-12-23 after listening (data/voice_samples/happy.html). The Narrator picks from these by the Short's gender and mood; Microsoft voices are the automatic backup when Gemini's free daily allowance is used up.",
+  "gemini_models": ["gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts"],
+  "voices": [
+    {"id": "puck",      "provider": "gemini",    "name": "Puck",      "gender": "male",   "energy": "high", "sample": "H1", "backup": "guy"},
+    {"id": "laomedeia", "provider": "gemini",    "name": "Laomedeia", "gender": "female", "energy": "high", "sample": "H2", "backup": "jenny"},
+    {"id": "achird",    "provider": "gemini",    "name": "Achird",    "gender": "male",   "energy": "warm", "sample": "H7", "backup": "guy"},
+    {"id": "leda",      "provider": "gemini",    "name": "Leda",      "gender": "female", "energy": "warm", "sample": "H8", "backup": "emma"},
+    {"id": "guy",       "provider": "microsoft", "name": "en-US-GuyNeural",   "gender": "male",   "energy": "high", "sample": "HM1"},
+    {"id": "emma",      "provider": "microsoft", "name": "en-US-EmmaNeural",  "gender": "female", "energy": "warm", "sample": "HM4"},
+    {"id": "jenny",     "provider": "microsoft", "name": "en-US-JennyNeural", "gender": "female", "energy": "high", "sample": "HM5"}
+  ]
+}

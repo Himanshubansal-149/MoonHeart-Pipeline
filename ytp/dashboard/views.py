@@ -19,18 +19,19 @@ FRIENDLY = {
     "picker": ("Picker", "Chooses the top 10 trending Shorts and the best one to remake"),
     "breakdown": ("Breakdown", "Takes the best Short apart, segment by segment"),
     "remaker": ("Remaker", "Writes our own better Short: script, voice direction and animated scenes"),
+    "narrator": ("Narrator", "Records the voice-over with your approved voices, timed word by word"),
     "research": ("Researcher", "Finds the 10 best topics using real demand data"),
     "script": ("Writer", "Writes the English script for the topic you pick"),
     "factcheck": ("Fact-checker", "Checks every claim, number and source on its own"),
     "localise": ("Translator", "Turns the checked script into natural spoken Hindi"),
-    "voice": ("Narrator", "Records the English and Hindi voice-over"),
+    "voice": ("Old narrator (retired)", "The old Kokoro voice-over; replaced by the new Narrator"),
     "visuals": ("Visual designer", "Makes the diagrams, animations and thumbnail"),
     "editor": ("Video editor", "Puts voice, visuals and captions together into the video"),
     "qa": ("Quality checker", "Watches the finished video and blocks anything not good enough"),
     "publisher": ("Publisher", "Uploads the video privately once you approve it"),
     "analytics": ("Analyst", "Measures each video at 2, 7 and 28 days and teaches the team"),
 }
-PHASE_OF = {"scout": 1, "picker": 1, "breakdown": 1, "remaker": 1, "research": 1, "script": 1, "factcheck": 2, "localise": 2, "voice": 2, "visuals": 2, "editor": 2,
+PHASE_OF = {"scout": 1, "picker": 1, "breakdown": 1, "remaker": 1, "narrator": 1, "research": 1, "script": 1, "factcheck": 2, "localise": 2, "voice": 2, "visuals": 2, "editor": 2,
             "qa": 3, "publisher": 3, "analytics": 4}
 STAGES = [("topic", "Finding topics"), ("researched", "Topic chosen"), ("scripted", "Script written"),
           ("checked", "Facts checked"), ("rendered", "Video made"), ("qa_passed", "Quality passed"),
@@ -548,7 +549,8 @@ def voice_sample_file(s: Settings, name: str):
 _team_procs: dict = {}
 TEAM_NOW = {"scout": "Scout started: about a minute", "picker": "Picker started: about 2 minutes",
             "breakdown": "Breakdown started: about 3 minutes",
-            "remaker": "Remaker started: about 5 to 10 minutes (it checks a source for every fact)"}
+            "remaker": "Remaker started: about 5 to 10 minutes (it checks a source for every fact)",
+            "narrator": "Narrator started: about a minute"}
 
 
 def shorts(s: Settings) -> dict:
@@ -565,6 +567,18 @@ def shorts(s: Settings) -> dict:
             "busy": {k: p.poll() is None for k, p in _team_procs.items()}}
 
 
+PRODUCTION_FILES = {"voice.wav": "audio/wav"}
+
+
+def production_file(s: Settings, vid: str, name: str):
+    """Only known output files of a production folder; nothing else on disk is reachable."""
+    import re as _re
+    if not _re.fullmatch(r"[\w-]{11}", vid) or name not in PRODUCTION_FILES:
+        return None
+    p = s.root / "data" / "production" / vid / name
+    return (p, PRODUCTION_FILES[name]) if p.is_file() else None
+
+
 def team_run(s: Settings, which: str) -> str:
     if which not in TEAM_NOW:
         raise ValueError("unknown agent")
@@ -579,7 +593,8 @@ def team_run(s: Settings, which: str) -> str:
 
 
 def remake(s: Settings) -> dict:
-    from ..team import breakdown, remaker
+    from ..team import breakdown, narrator, remaker
     b = breakdown.latest(s.root)
-    return {"remake": remaker.latest(s.root), "breakdown": b and b["video"],
+    r = remaker.latest(s.root)
+    return {"remake": r, "breakdown": b and b["video"], "voice": r and narrator.latest(s.root, r["based_on"]),
             "busy": {k: p.poll() is None for k, p in _team_procs.items()}}

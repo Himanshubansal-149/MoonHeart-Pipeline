@@ -331,3 +331,120 @@ def test_remaker_needs_a_breakdown(settings, db):
     from ytp.team import remaker
     with pytest.raises(AgentFailed, match="Breakdown has not"):
         remaker.RemakerAgent().run_on(Ctx(settings, db, FakeRunner([])))
+
+
+# ---------------------------------------------------------------- narrator
+def tone(seconds, sr=24_000):
+    t = np.arange(int(seconds * sr)) / sr
+    return (0.3 * np.sin(2 * np.pi * 220 * t)).astype(np.float32)
+
+
+def fake_recording(texts, sr=24_000):
+    """1.5 s of 'speech' per line, 0.6 s pauses; and what a recogniser would hear in it."""
+    parts, heard, t = [], [], 0.0
+    for text in texts:
+        parts += [tone(1.5), np.zeros(int(0.6 * sr), np.float32)]
+        ws = text.split()
+        for i, w in enumerate(ws):
+            heard.append((w, t + 1.5 * i / len(ws), t + 1.5 * (i + 1) / len(ws)))
+        t += 2.1
+    return np.concatenate(parts), heard
+
+
+@pytest.fixture
+def remade(broken_down, db, monkeypatch):
+    from ytp.team import remaker
+    settings, best = broken_down
+    monkeypatch.setattr(http, "check_url", lambda u, timeout=12: "ok")
+    remaker.RemakerAgent().run_on(Ctx(settings, db, FakeRunner([remake_answer(best)])), now=NOW)
+    (settings.root / "brand").mkdir(exist_ok=True)
+    import shutil
+    shutil.copy(pathlib.Path(__file__).resolve().parents[1] / "brand" / "voices.json", settings.root / "brand")
+    return settings, best
+
+
+import pathlib  # noqa: E402
+
+import numpy as np  # noqa: E402
+
+
+def test_narrator_records_times_and_falls_back(remade, monkeypatch):
+    from ytp.media import align, edge_voice, gemini_voice
+    from ytp.team import narrator
+    settings, best = remade
+    calls, rec = [], {}
+
+    def speak(lines, voice, key, model="m", timeout=180, persona=""):
+        calls.append((model, voice, persona))
+        if model == "gemini-3.8-flash-tts":
+            raise gemini_voice.VoiceLimit("limit: 10 requests per day")
+        audio, heard = fake_recording([ln["text"] for ln in lines])
+        rec["heard"] = heard
+        return audio
+    monkeypatch.setattr(gemini_voice, "speak", speak)
+    monkeypatch.setattr(align, "hear", lambda root, audio, sr: rec["heard"] if len(audio) > 5 * sr else
+                        [(w, 0.04 + i * 0.3, 0.04 + (i + 1) * 0.3) for i, w in enumerate(rec["line"].split())]
+                        if "line" in rec else [])
+    v = narrator.Narrator().run_on(settings.root, "key", now=NOW)
+    assert [c[0] for c in calls] == ["gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts"]
+    assert calls[1][1] == "Achird" and "warm, friendly" in calls[1][2]       # male + awe -> warm voice
+    assert narrator.exhausted(settings.root, "gemini-3.8-flash-tts", NOW)
+    assert v["provider"] == "gemini" and v["split"] == "speech-recogniser" and v["words_heard"] == 1.0
+    sc = v["scenes"]
+    assert sc[0]["start_s"] == 0 and all(abs(a["end_s"] - b["start_s"]) < 0.02 for a, b in zip(sc, sc[1:]))
+    for ln in v["lines"]:
+        assert ln["start_s"] <= ln["words"][0]["start_s"] < ln["words"][-1]["end_s"] <= ln["end_s"] + 0.2
+    assert (settings.root / "data" / "production" / best / "voice.wav").stat().st_size > 10_000
+    # next day the first model is tried again; if every Gemini option fails, the Microsoft backup speaks
+    later = NOW + timedelta(days=1)
+    assert not narrator.exhausted(settings.root, "gemini-3.8-flash-tts", later)
+    monkeypatch.setattr(gemini_voice, "speak", lambda *a, **k: (_ for _ in ()).throw(gemini_voice.VoiceLimit("x")))
+    used = []
+    monkeypatch.setattr(edge_voice, "speak", lambda lines, voice, *a: used.append(voice) or (tone(1.2), []))
+    monkeypatch.setattr(align, "hear", lambda root, audio, sr: (_ for _ in ()).throw(align.AlignError("offline")))
+    v2 = narrator.Narrator().run_on(settings.root, "key", force=True, now=later)
+    assert v2["provider"] == "microsoft" and set(used) == {"en-US-GuyNeural"} and len(v2["lines"]) == 3
+
+
+def test_narrator_rejects_a_garbled_take(remade, monkeypatch):
+    from ytp.media import align, edge_voice, gemini_voice
+    from ytp.team import narrator
+    settings, _ = remade
+    monkeypatch.setattr(gemini_voice, "speak", lambda lines, *a, **k: fake_recording([ln["text"] for ln in lines])[0])
+    monkeypatch.setattr(align, "hear", lambda root, audio, sr: [("blah", 0.1, 0.4)])
+    monkeypatch.setattr(edge_voice, "speak", lambda lines, voice, *a: (tone(1.0), []))
+    v = narrator.Narrator().run_on(settings.root, "key", now=NOW)
+    assert v["provider"] == "microsoft" and any("did not clearly say" in n for n in v["notes"])
+
+
+def test_voice_choice_and_pause_split():
+    from ytp.team import narrator
+    ros = json.loads((pathlib.Path(__file__).resolve().parents[1] / "brand" / "voices.json").read_text(encoding="utf-8"))
+    assert narrator.choose_voice(ros, "male", "joy")["id"] == "puck"
+    assert narrator.choose_voice(ros, "female", "awe")["id"] == "leda"
+    assert narrator.choose_voice(ros, "female", "excitement")["id"] == "laomedeia"
+    texts = ["one two three", "four five six seven", "eight"]
+    audio, _ = fake_recording(texts)
+    spans, method = narrator.split_lines(audio, texts)
+    assert method == "pauses" and [round(s, 1) for s, _ in spans] == [0.0, 2.1, 4.2]
+
+
+def test_align_gives_every_word_a_time():
+    from ytp.media import align
+    ws, share = align.align(["No oceans? The ridge appears.", "Gone."],
+                            [("No", 0.0, 0.2), ("oceans?", 0.2, 0.6), ("the", 1.0, 1.1), ("ridge", 1.1, 1.5),
+                             ("gone", 3.0, 3.4)], 4.0)
+    assert share == 5 / 6 and [w.heard for w in ws] == [True, True, True, True, False, True]
+    assert 1.5 <= ws[4].start_s < ws[4].end_s <= 3.0            # 'appears.' interpolated between its neighbours
+    assert align.line_spans(ws, 2) == [(0.0, ws[4].end_s), (3.0, 3.4)]
+
+
+def test_dashboard_serves_only_known_production_files(settings):
+    from ytp.dashboard import views
+    d = settings.root / "data" / "production" / "abcdefghijk"
+    d.mkdir(parents=True)
+    (d / "voice.wav").write_bytes(b"RIFF")
+    (d / "secret.txt").write_text("x")
+    assert views.production_file(settings, "abcdefghijk", "voice.wav")[1] == "audio/wav"
+    assert views.production_file(settings, "abcdefghijk", "secret.txt") is None
+    assert views.production_file(settings, "../../secrets", "voice.wav") is None

@@ -60,7 +60,7 @@ def test_job_file_cannot_escape_the_job_folder(settings, db):
 
 def test_team_lists_all_ten_agents(settings, db):
     team = data.team(settings, db)
-    assert [a["name"] for a in team][:5] == ["scout", "picker", "breakdown", "remaker", "research"] and len(team) == 14
+    assert [a["name"] for a in team][:6] == ["scout", "picker", "breakdown", "remaker", "narrator", "research"] and len(team) == 15
     assert "script" in next(a for a in team if a["name"] == "factcheck")["independent_of"]
 
 
@@ -157,7 +157,7 @@ def test_home_speaks_plainly(server):
     names = [a["name"] for a in h["agents"]]
     assert names[:3] == ["Market scanner", "Scout", "Picker"]
     assert next(a for a in h["agents"] if a["name"] == "Fact-checker")["status"] == "off"   # phase 1
-    assert next(a for a in h["agents"] if a["name"] == "Narrator")["status"] == "off"   # built, phase 2
+    assert next(a for a in h["agents"] if a["name"] == "Old narrator (retired)")["status"] == "off"   # built, phase 2
     assert next(a for a in h["agents"] if a["name"] == "Video editor")["status"] == "off"
     assert next(a for a in h["agents"] if a["name"] == "Quality checker")["status"] == "planned"
     assert h["market"]["coverage"]["videos"] == 8          # seeded market scan

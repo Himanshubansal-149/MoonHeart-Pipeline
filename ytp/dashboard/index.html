@@ -536,6 +536,7 @@ async function viewRemake(v) {
       <div class="row small"><span class="pill plain">${r.seconds} s</span><span class="pill plain">${r.scenes.length} scenes</span>
         <span class="pill plain">${r.facts.length} sourced facts</span>${r.loops ? '<span class="pill plain">loops</span>' : ""}
         <span class="muted">remake of <a href="${esc(r.original.url)}" target="_blank" rel="noopener">${esc(r.original.title)}</a> · written ${ago(r.at)}</span></div></div>
+    ${voiceBlock(d.voice, d.busy.narrator)}
     <div class="grid2">
       <div class="card"><h3>Why ours is better</h3><ul>${r.why_better.map(x => `<li>${esc(x)}</li>`).join("")}</ul>
         <h3>Not copied</h3><ul class="small">${r.not_copied.map(x => `<li>${esc(x)}</li>`).join("")}</ul></div>
@@ -555,6 +556,17 @@ async function viewRemake(v) {
     ${r.facts.length ? `<div class="card"><h3>Sources</h3>${r.facts.map(f => `<p class="small"><b>${esc(f.id)}</b> ${esc(f.statement)}: <a href="${esc(f.source_url)}" target="_blank" rel="noopener">${esc(f.source_name)}</a><br><span class="muted">“${esc(f.quote)}”</span></p>`).join("")}</div>` : ""}`;
   }
   $("#b-remake").onclick = e => doAct(e.target, "remaker/run", null, "Starting…");
+  const bn = $("#b-voice");
+  if (bn) bn.onclick = e => doAct(e.target, "narrator/run", null, "Starting…");
+}
+
+function voiceBlock(v, busy) {
+  const btn = label => `<button class="btn small" id="b-voice" ${busy ? "disabled" : ""}>${busy ? "Recording…" : label}</button>`;
+  if (!v) return `<div class="card"><div class="row"><b>🎙️ Voice-over</b><span class="small muted">not recorded yet</span><div class="spacer"></div>${btn("Record the voice-over")}</div></div>`;
+  return `<div class="card"><div class="row"><b>🎙️ Voice-over</b><span class="pill plain">${esc(v.voice)} · ${esc(v.provider)}</span>
+      <span class="small muted">${v.seconds} s · mood ${esc(v.mood)}${v.words_heard ? " · " + Math.round(v.words_heard * 100) + "% of words heard clearly" : ""}</span><div class="spacer"></div>${btn("Record again")}</div>
+    <audio controls preload="none" style="width:100%;margin-top:8px" src="/api/production/${encodeURIComponent(v.based_on)}/voice.wav?t=${encodeURIComponent(v.at)}"></audio>
+    ${v.notes.length ? `<ul class="small muted">${v.notes.map(n => `<li>${esc(n)}</li>`).join("")}</ul>` : ""}</div>`;
 }
 
 function breakdownBlock(b, best, busy) {

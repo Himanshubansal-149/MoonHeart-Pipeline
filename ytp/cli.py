@@ -375,6 +375,21 @@ def cmd_remaker(a):
     print(f"  script: {remakes_dir(s.root) / r['based_on'] / 'script.md'}")
 
 
+def cmd_narrator(a):
+    from .config import load_settings
+    from .team.narrator import Narrator, production_dir
+    s = load_settings()
+    v = Narrator().run_on(s.root, s.gemini_api_key, video_id=a.id, force=a.again)
+    print(f"voice-over for: {v['title']}")
+    print(f"  {v['voice']} ({v['provider']}, {v['model']}), mood {v['mood']}: {v['seconds']:g} s "
+          f"(script planned {v['planned_seconds']:g} s)" + (f", {v['words_heard']:.0%} of words heard" if v["words_heard"] else ""))
+    for ln in v["lines"]:
+        print(f"  {ln['start_s']:>5.2f}-{ln['end_s']:<5.2f}s  {ln['text']}")
+    for n in v["notes"]:
+        print("  note:", n)
+    print(f"  audio: {production_dir(s.root, v['based_on']) / 'voice.wav'}")
+
+
 def cmd_intel(a):
     from pathlib import Path
     from .config import load_settings
@@ -489,6 +504,10 @@ def main(argv=None):
     rm.add_argument("--id", help="remake another broken-down video instead of the latest")
     rm.add_argument("--again", action="store_true", help="write it again even if it exists")
     rm.set_defaults(f=cmd_remaker)
+    nr = sub.add_parser("narrator", help="Narrator: record our Short's voice-over with the approved voices")
+    nr.add_argument("--id", help="voice another remade video instead of the latest")
+    nr.add_argument("--again", action="store_true", help="record it again even if it exists")
+    nr.set_defaults(f=cmd_narrator)
     it = sub.add_parser("intel", help="market scan: scan now, pull the cloud's results, or show them")
     it.add_argument("action", choices=["scan", "pull", "show"])
     it.add_argument("--store", help="folder to keep the data in (default data/intel)")

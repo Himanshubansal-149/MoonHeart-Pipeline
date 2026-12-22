@@ -166,6 +166,9 @@ def make_handler(s: Settings):
                 if len(route) == 3 and route[:2] == ["voices", "sample"]:
                     p = views.voice_sample_file(s, route[2])
                     return self._send(200, p.read_bytes(), "audio/wav") if p else self._json({"error": "no such sample"}, 404)
+                if len(route) == 3 and route[0] == "production":
+                    hit = views.production_file(s, route[1], route[2])
+                    return self._send_file(*hit) if hit else self._json({"error": "no such file"}, 404)
                 if len(route) == 2 and route[0] == "deepdives":
                     a = views.deepdive_get(s, route[1])
                     return self._json(a) if a else self._json({"error": "no such analysis"}, 404)
@@ -232,7 +235,7 @@ def make_handler(s: Settings):
                         return self._json({"error": str(e)}, 400)
                     finally:
                         intel_lock.release()
-                if route in ("api/scout/run", "api/picker/run", "api/breakdown/run", "api/remaker/run"):
+                if route in ("api/scout/run", "api/picker/run", "api/breakdown/run", "api/remaker/run", "api/narrator/run"):
                     return self._json({"result": views.team_run(s, route.split("/")[1])})
                 if route == "api/voice/choose":
                     return self._json({"result": views.voice_choose(s, body)})
