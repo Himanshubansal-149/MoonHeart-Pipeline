@@ -443,3 +443,45 @@ def discard(s: Settings, db: DB, key: str, reason: str = "") -> None:
                     + ". Bring genuinely different ideas next time, built on the YouTube evidence.")
     db.transition(key, State.RESEARCHED, State.REJECTED, actor="owner",
                   reason="owner discarded these topics" + (f": {reason.strip()[:200]}" if reason.strip() else ""))
+
+
+# ---------------------------------------------------------------- autopilot
+_installed_cache: dict = {"at": 0.0, "value": False}
+
+
+def autopilot_view(s: Settings, db: DB) -> dict:
+    import time
+    from .. import autopilot as ap
+    from ..intel.taxonomy import LABELS
+    if time.time() - _installed_cache["at"] > 60:
+        try:
+            _installed_cache.update(at=time.time(), value=ap.installed())
+        except Exception:
+            _installed_cache.update(at=time.time(), value=False)
+    lock = s.root / "data" / "autopilot.lock"
+    return {"config": ap.load(s), "installed": _installed_cache["value"], "running": lock.exists(),
+            "history": ap.history(s), "started_this_week": ap.started_this_week(db),
+            "categories": [{"key": k, "label": v} for k, v in LABELS.items()]}
+
+
+def autopilot_save(s: Settings, patch: dict) -> str:
+    from .. import autopilot as ap
+    cfg = ap.save(s, {k: v for k, v in patch.items() if k in ap.DEFAULTS})
+    msg = "saved"
+    if cfg["enabled"] and not _installed_cache["value"]:
+        try:
+            msg = ap.install(s)
+            _installed_cache.update(at=0.0)
+        except Exception as e:
+            msg = f"saved, but the hourly task could not be installed: {e}"
+    return msg
+
+
+def autopilot_tick_now(s: Settings) -> str:
+    if (s.root / "data" / "autopilot.lock").exists():
+        return "already working"
+    log = open(s.root / "logs" / "autopilot.log", "ab")
+    flags = subprocess.CREATE_NEW_PROCESS_GROUP if sys.platform == "win32" else 0
+    subprocess.Popen([sys.executable, "-m", "ytp", "autopilot", "tick"], cwd=s.root, stdout=log, stderr=log,
+                     stdin=subprocess.DEVNULL, creationflags=flags)
+    return "autopilot started a check; this page updates as it works"

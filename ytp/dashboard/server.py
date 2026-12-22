@@ -116,7 +116,7 @@ def make_handler(s: Settings):
                 db = self._db()
                 route = parts[1:] or [""]
                 simple = {"home": lambda: views.home(s, db), "market": lambda: views.market(s),
-                          "deepdives": lambda: views.deepdives(s),
+                          "deepdives": lambda: views.deepdives(s), "autopilot": lambda: views.autopilot_view(s, db),
                           "channel": lambda: views.channel(s), "agents": lambda: views.agents(s, db),
                           "projects": lambda: views.projects(s, db), "conversation": lambda: views.conversation(db)}
                 if len(route) == 1 and route[0] in simple:
@@ -188,6 +188,10 @@ def make_handler(s: Settings):
                         return self._json({"error": str(e)}, 400)
                     finally:
                         intel_lock.release()
+                if route == "api/autopilot":
+                    return self._json({"result": views.autopilot_save(s, body)})
+                if route == "api/autopilot/tick":
+                    return self._json({"result": views.autopilot_tick_now(s)})
                 if route == "api/avoid":
                     views.avoid(s, str(body.get("title", "")), str(body.get("reason", "")))
                     return self._json({"result": "it will never be suggested again"})

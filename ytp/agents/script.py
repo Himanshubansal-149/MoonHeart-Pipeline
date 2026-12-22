@@ -27,7 +27,10 @@ class ScriptAgent(LLMAgent):
         b = []
         if job.data.get("chosen_topic") is None:
             b.append(f"pick a topic:  python -m ytp topics {job.id}   then   python -m ytp pick {job.id} <n>")
-        if not job.data.get("owner_observation"):
+        from .. import autopilot
+        cfg = autopilot.load(ctx.settings)
+        note_optional = cfg["enabled"] and not cfg["require_note"]
+        if not job.data.get("owner_observation") and not note_optional:
             b.append(f'add your personal observation:  python -m ytp note {job.id} "..."')
         return b
 
@@ -70,7 +73,9 @@ class ScriptAgent(LLMAgent):
             "youtube_seo_analysis": seo_block or "not available (no YouTube API key); use your best judgement",
             "rewrite_request": rewrite,
             "chosen_topic": job.data["chosen_topic"],
-            "owner_personal_observation": job.data["owner_observation"],
+            "owner_personal_observation": job.data.get("owner_observation")
+                or "none given (autopilot). Set personal_observation_scene_id to the scene with Moonheart's most "
+                   "original insight, and claim no first-hand experience anywhere.",
             "past_titles": past_titles(ctx.db, ctx.settings, exclude_job=job.id),
             "recent_video_structures": past_structures(ctx.db, ctx.settings, exclude_job=job.id),
             "instructions": [
@@ -113,7 +118,7 @@ class ScriptAgent(LLMAgent):
             if s.id != out.personal_observation_scene_id and FIRST_HAND_RE.search(s.narration):
                 problems.append(f"{s.id}: claims first-hand experience ({FIRST_HAND_RE.search(s.narration).group(0)!r}); "
                                 "only the owner's observation scene may do that")
-        obs = tokens(job.data["owner_observation"])
+        obs = tokens(job.data.get("owner_observation") or "")
         scene = next(s for s in out.scenes if s.id == out.personal_observation_scene_id)
         if obs and len(obs & tokens(scene.narration)) / len(obs) < 0.4:
             problems.append(f"{scene.id}: the owner's personal observation is missing or changed beyond recognition")

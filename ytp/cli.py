@@ -276,6 +276,30 @@ def cmd_dashboard(a):
     serve(port=a.port, open_browser=not a.no_browser)
 
 
+def cmd_autopilot(a):
+    from . import autopilot as ap
+    s, db = _ctx()
+    if a.action == "tick":
+        e = ap.tick(s, db)
+        for line in e["did"]:
+            print(" -", line)
+        return
+    if a.action == "install":
+        print(ap.install(s))
+    elif a.action == "uninstall":
+        print(ap.uninstall())
+    elif a.action in ("on", "off"):
+        patch = {"enabled": a.action == "on"}
+        if a.focus is not None:
+            patch["focus"] = a.focus or None
+        if a.per_week:
+            patch["per_week"] = a.per_week
+        ap.save(s, patch)
+    cfg = ap.load(s)
+    print(f"autopilot {'ON' if cfg['enabled'] else 'off'} | focus: {cfg['focus'] or 'any'} | "
+          f"{cfg['per_week']} videos/week | hourly task installed: {ap.installed()}")
+
+
 def cmd_intel(a):
     from pathlib import Path
     from .config import load_settings
@@ -363,6 +387,11 @@ def main(argv=None):
     db_ = sub.add_parser("dashboard", help="open the local dashboard in your browser")
     db_.add_argument("--port", type=int, default=8765); db_.add_argument("--no-browser", action="store_true")
     db_.set_defaults(f=cmd_dashboard)
+    apx = sub.add_parser("autopilot", help="hourly automation: on/off, tick now, install the hourly task")
+    apx.add_argument("action", choices=["on", "off", "tick", "install", "uninstall", "status"])
+    apx.add_argument("--focus", help="category to stay in, e.g. space ('' = any)")
+    apx.add_argument("--per-week", type=int, help="new videos per week (1-14)")
+    apx.set_defaults(f=cmd_autopilot)
     it = sub.add_parser("intel", help="market scan: scan now, pull the cloud's results, or show them")
     it.add_argument("action", choices=["scan", "pull", "show"])
     it.add_argument("--store", help="folder to keep the data in (default data/intel)")

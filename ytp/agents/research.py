@@ -57,7 +57,12 @@ class ResearchAgent(LLMAgent):
 
     def _evidence(self, ctx: Ctx) -> dict | None:
         from ..intel.analyse import evidence_pack
-        return evidence_pack(ctx.settings.intel_dir)
+        return evidence_pack(ctx.settings.intel_dir, focus=self._focus(ctx))
+
+    @staticmethod
+    def _focus(ctx: Ctx) -> str | None:
+        from .. import autopilot
+        return autopilot.focus(ctx.settings)
 
     # ------------------------------------------------------------------ orchestration
     def run(self, job: Job, ctx: Ctx) -> Job:
@@ -163,8 +168,10 @@ class ResearchAgent(LLMAgent):
         ev = dict(getattr(self, "_ev", None) or self._evidence(ctx) or {})
         ev.pop("valid_refs", None)
         summary = learning.summary(ctx.db, exclude_job=job.id)
+        focus = self._focus(ctx)
         task = {
             "channel": CHANNEL,
+            "focus_category (the owner chose it: EVERY candidate must be in it)": focus or "none: any category",
             "today": datetime.now(timezone.utc).date().isoformat(),
             "youtube_evidence (measured from public YouTube data in our niche, last 7 days)": ev,
             "owner_taste": {k: summary[k] for k in ("owner_picks", "categories_already_made")},
@@ -184,8 +191,10 @@ class ResearchAgent(LLMAgent):
             "Read the evidence for DEMAND, not for titles to copy: what question are viewers clearly hungry for? "
             "Then give each candidate an `angle` that is new: a question the evidence videos leave open, a "
             "clearer explanation, a surprising consequence, or a Hindi-audience twist.",
-            "Weight categories by their score and newcomer_wins (small channels breaking out = room for us), but "
-            "keep variety: at most 40% of candidates from one category; at least 8 evergreen.",
+            ("FOCUS: every candidate must have category '" + focus + "'. Get variety from different sub-topics, "
+             "questions and emotional drivers inside it; at least 8 evergreen.") if focus else
+            ("Weight categories by their score and newcomer_wins (small channels breaking out = room for us), but "
+             "keep variety: at most 40% of candidates from one category; at least 8 evergreen."),
             "Never offer anything in already_suggested_before or owner_said_never_suggest, nor a close variant "
             "(same core question with new words). Code rejects those.",
             "wikipedia_articles must be EXACT English Wikipedia titles (code looks them up). youtube_queries are "
@@ -256,6 +265,9 @@ class ResearchAgent(LLMAgent):
                 bad = [r for r in c.evidence if r not in valid]
                 if bad or not c.evidence:
                     problems.append(f"{c.id} cites evidence that is not in youtube_evidence: {bad or 'none'}")
+        if (f := self._focus(ctx)):
+            problems += [f"{c.id} is in category {c.category}; the owner's focus is {f}: every candidate must be {f}"
+                         for c in out.candidates if c.category != f]
         if problems:
             raise SemanticError("; ".join(problems))
         return out
@@ -273,7 +285,12 @@ class ResearchAgent(LLMAgent):
                 if similarity(t.title_idea, out.topics[k].title_idea) >= 0.6 or t.candidate_id == out.topics[k].candidate_id:
                     problems.append(f"topics[{i}] near-duplicates topics[{k}]; replace it")
         cats = Counter(t.category for t in out.topics)
-        problems += [f"{n} topics in category {c}; max {MAX_PER_CATEGORY}" for c, n in cats.items() if n > MAX_PER_CATEGORY]
+        if (f := self._focus(ctx)):
+            problems += [f"topics[{i}] is in {t.category}; every topic must be in the focus category {f}"
+                         for i, t in enumerate(out.topics) if t.category != f]
+        else:
+            problems += [f"{n} topics in category {c}; max {MAX_PER_CATEGORY}" for c, n in cats.items()
+                         if n > MAX_PER_CATEGORY]
         if (ev := sum(t.evergreen for t in out.topics)) < MIN_EVERGREEN:
             problems.append(f"only {ev} evergreen topics; need at least {MIN_EVERGREEN}")
 

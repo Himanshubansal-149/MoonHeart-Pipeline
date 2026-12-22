@@ -215,11 +215,12 @@ async function go() {
 
 /* ---------------- Home ---------------- */
 async function viewHome(v) {
-  const h = home, c = h.channel, m = h.market;
+  const h = home, c = h.channel, m = h.market, ap = await api("autopilot");
   const needs = h.needs_you.map(p => `<div class="card you"><div class="row"><b>${esc(p.title)}</b><div class="spacer"></div>
       <button class="btn small" onclick="location.hash='videos/${esc(p.key)}'">Open</button></div><div class="small">${esc(p.next)}</div></div>`).join("");
   v.innerHTML = `
   ${h.paused ? `<div class="err">The pipeline is paused. Nothing runs until you click <b>Resume</b>.</div>` : ""}
+  ${autopilotPanel(ap)}
   ${needs ? `<h2>Waiting for you</h2><div class="cols">${needs}</div>` : ""}
   <h2>My channel ${c.connected ? "" : `<span class="muted">· not connected — <a href="#channel">connect</a> for full analytics</span>`}</h2>
   <div class="grid">
@@ -240,6 +241,36 @@ async function viewHome(v) {
        : `<div class="note">No market data yet. Open <a href="#market">Market insights</a> and click <b>Scan now</b> (needs a working YouTube API key), or wait for the cloud schedule.</div>`}
   <h2>Videos in progress</h2>
   ${projectList(h.projects)}`;
+  wireAutopilot(ap);
+}
+function autopilotPanel(ap) {
+  const c = ap.config, last = ap.history[0];
+  return `<h2>Autopilot</h2><div class="card ${c.enabled ? "" : ""}">
+    <div class="row"><b style="font-size:16px">${c.enabled ? "On" : "Off"}</b>
+      ${c.enabled ? (ap.running ? '<span class="pill work">working now</span>' : '<span class="pill good">checks every hour</span>') : '<span class="pill">off</span>'}
+      ${c.enabled && !ap.installed ? '<span class="pill bad">hourly task not installed</span>' : ""}
+      <div class="spacer"></div>
+      <button class="btn ${c.enabled ? "ghost" : ""}" id="ap-toggle">${c.enabled ? "Turn off" : "Turn on"}</button>
+      <button class="btn ghost" id="ap-tick" ${c.enabled ? "" : "disabled"}>Check now</button></div>
+    <div class="row" style="margin-top:10px">
+      <label class="small muted">Focus <select id="ap-focus"><option value="">any category</option>${ap.categories.map(x => `<option value="${x.key}" ${x.key === c.focus ? "selected" : ""}>${esc(x.label)}</option>`).join("")}</select></label>
+      <label class="small muted">New videos per week <select id="ap-week">${[1,2,3,4,5,6,7,10,14].map(n => `<option ${n === c.per_week ? "selected" : ""}>${n}</option>`).join("")}</select></label>
+      <label class="small"><input type="checkbox" id="ap-pick" ${c.auto_pick ? "checked" : ""}> pick the top topic for me</label>
+      <label class="small"><input type="checkbox" id="ap-note" ${c.require_note ? "checked" : ""}> wait for my personal note before writing</label>
+    </div>
+    <div class="small muted" style="margin-top:6px">Every hour: refresh market + channel data → start a new video if this week's limit allows (${ap.started_this_week} of ${c.per_week} used) → research in the focus category → pick the top topic → YouTube deep-dive → script → fact-check. Nothing is uploaded without your approval.</div>
+    ${last ? `<details><summary class="small">Last check ${ago(last.at)}: ${esc(last.did.slice(-1)[0] || "")}</summary>
+      ${ap.history.slice(0, 12).map(e => `<div class="msg"><div class="who">${when(e.at)}</div>${e.did.map(d => `<div class="small">• ${esc(d)}</div>`).join("")}</div>`).join("")}</details>` : ""}
+  </div>`;
+}
+function wireAutopilot(ap) {
+  const save = (patch, btn) => doAct(btn || $("#ap-toggle"), "autopilot", patch, "Saving…");
+  $("#ap-toggle").onclick = e => save({enabled: !ap.config.enabled}, e.target);
+  $("#ap-tick").onclick = e => doAct(e.target, "autopilot/tick", null, "Starting…");
+  $("#ap-focus").onchange = e => save({focus: e.target.value});
+  $("#ap-week").onchange = e => save({per_week: +e.target.value});
+  $("#ap-pick").onchange = e => save({auto_pick: e.target.checked});
+  $("#ap-note").onchange = e => save({require_note: e.target.checked});
 }
 
 /* ---------------- Market ---------------- */

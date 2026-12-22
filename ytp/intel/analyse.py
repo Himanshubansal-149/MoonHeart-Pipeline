@@ -411,7 +411,7 @@ def agent_brief(r: dict) -> dict:
     }
 
 
-def evidence_pack(d, now: datetime | None = None, per_category: int = 6) -> dict | None:
+def evidence_pack(d, now: datetime | None = None, per_category: int = 6, focus: str | None = None) -> dict | None:
     """What the researcher may build ideas from: measured YouTube evidence with refs it must cite.
     v:<video id>, kw:<keyword>, cat:<category>. Titles are untrusted data."""
     now = now or datetime.now(timezone.utc)
@@ -422,8 +422,9 @@ def evidence_pack(d, now: datetime | None = None, per_category: int = 6) -> dict
     vids, _ = merge(scans)
     by_cat = defaultdict(list)
     for v in sorted(vids.values(), key=lambda v: v["vpd"], reverse=True):
-        if len(by_cat[v["cat"]]) < per_category:
+        if len(by_cat[v["cat"]]) < (25 if v["cat"] == focus else per_category):
             by_cat[v["cat"]].append(v)
+    focus_label = LABELS.get(focus) if focus else None
     def vid(v):
         return {"ref": f"v:{v['id']}", "title (untrusted)": v["t"], "channel_subs": v["subs"], "views": v["v"],
                 "views_per_day": round(v["vpd"]), "outlier": round(v["outlier"], 1) if v["outlier"] is not None else None,
@@ -436,7 +437,9 @@ def evidence_pack(d, now: datetime | None = None, per_category: int = 6) -> dict
                        for c in ins["categories"]],
         "rising_keywords": [{"ref": f"kw:{k['keyword']}", "count": k["count"], "new": k["new"]} for k in ins["rising_keywords"]],
         "small_channel_breakouts": [{"ref": f"v:{v['id']}", "title (untrusted)": v["title"], "channel_subs": v["subs"],
-                                     "outlier": v["outlier"], "views_per_day": v["vpd"]} for v in ins["small_channel_breakouts"]],
+                                     "outlier": v["outlier"], "views_per_day": v["vpd"]} for v in ins["small_channel_breakouts"]
+                                    if not focus_label or v.get("category") == focus_label],
+        "focus_category": focus,
         "format": ins["for_agents"]["format"],
         "valid_refs": sorted({f"v:{v['id']}" for v in vids.values()} | {f"kw:{k['keyword']}" for k in ins["rising_keywords"]}
                              | {f"cat:{c['category']}" for c in ins["categories"]}),
