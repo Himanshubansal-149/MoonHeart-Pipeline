@@ -66,3 +66,48 @@ def credentials(s: Settings):
 
 def status(s: Settings) -> dict:
     return {"client_file": client_file(s).exists(), "token_file": token_file(s).exists()}
+
+
+# ---- sign-in from the dashboard (Google sends the browser back to the dashboard itself)
+import os
+import threading
+import time
+
+_PENDING: dict[str, tuple[float, object]] = {}   # state -> (created, flow); single use, 10 min
+_LOCK = threading.Lock()
+
+
+def start_web_login(s: Settings, redirect_uri: str) -> str:
+    """Return Google's sign-in URL. `redirect_uri` must be a loopback address of the dashboard."""
+    from google_auth_oauthlib.flow import Flow
+
+    if not client_file(s).exists():
+        raise NeedsLogin(f"missing {client_file(s).name} in secrets/: download the OAuth desktop client JSON first")
+    flow = Flow.from_client_secrets_file(str(client_file(s)), scopes=SCOPES, redirect_uri=redirect_uri)
+    url, state = flow.authorization_url(access_type="offline", prompt="consent")
+    with _LOCK:
+        now = time.time()
+        for k in [k for k, (t0, _) in _PENDING.items() if now - t0 > 600]:
+            del _PENDING[k]
+        _PENDING[state] = (now, flow)
+    return url
+
+
+def finish_web_login(s: Settings, state: str, code: str) -> None:
+    with _LOCK:
+        hit = _PENDING.pop(state, None)
+    if not hit or time.time() - hit[0] > 600:
+        raise NeedsLogin("this sign-in link is old or was already used; click Connect YouTube again")
+    flow = hit[1]
+    os.environ.setdefault("OAUTHLIB_RELAX_TOKEN_SCOPE", "1")
+    flow.fetch_token(code=code)
+    creds = flow.credentials
+    missing = [x.rsplit("/", 1)[-1] for x in SCOPES if x not in (creds.granted_scopes or SCOPES)]
+    if missing:
+        raise NeedsLogin("you un-ticked a permission (" + ", ".join(missing) + "); connect again and leave both ticked")
+    token_file(s).parent.mkdir(exist_ok=True)
+    token_file(s).write_text(creds.to_json(), encoding="utf-8")
+
+
+def logout(s: Settings) -> None:
+    token_file(s).unlink(missing_ok=True)

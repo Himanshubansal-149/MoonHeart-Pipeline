@@ -155,9 +155,10 @@ async function viewOverview(v) {
   <section class="row">
     <div class="card col"><h3>YouTube connection</h3>
       <p>${conn} <span class="muted small">last sync: ${dt(y.synced_at)}</span></p>
-      ${!y.token_file ? `<div class="note">Sign in once: in the terminal run <code>python -m ytp youtube login</code>, choose the <b>MoonHeart</b> channel, then click <b>Sync now</b>.</div>` : ""}
+      ${!y.token_file ? `<div class="note">Click <b>Connect YouTube</b>, choose your Google account and the <b>MoonHeart</b> channel. On "Google hasn't verified this app" click <b>Advanced</b> → <b>Go to MoonHeart Pipeline</b>, then tick both boxes and click <b>Continue</b>.</div>` : ""}
       ${Object.keys(y.errors || {}).length ? `<div class="err small">${Object.entries(y.errors).map(([k, e]) => `<b>${esc(k)}</b>: ${esc(e)}`).join("<br>")}</div>` : ""}
-      <button class="btn" id="btn-sync" ${y.token_file ? "" : "disabled"}>Sync now</button>
+      ${y.token_file ? `<button class="btn" id="btn-sync">Sync now</button> <button class="btn ghost" id="btn-login">Reconnect</button> <button class="btn ghost" id="btn-logout">Disconnect</button>`
+                     : `<button class="btn" id="btn-login" ${y.client_file ? "" : "disabled"}>Connect YouTube</button>`}
     </div>
     <div class="card col"><h3>Channel</h3>
       <table><tr><td class="muted">Name</td><td>${esc(o.channel.name)}</td></tr>
@@ -172,13 +173,27 @@ async function viewOverview(v) {
         <tr><td class="muted">Started</td><td>${dt(p.last_run.started_at)}</td></tr></table>` : `<p class="muted">No runs yet.</p>`}
     </div>
   </section>`;
+  wireYt();
+}
+
+function wireYt() {
   const b = $("#btn-sync"); if (b) b.onclick = () => doSync(b);
+  const l = $("#btn-login"); if (l) l.onclick = () => doLogin(l);
+  const o = $("#btn-logout"); if (o) o.onclick = async () => {
+    if (!confirm("Disconnect YouTube? The dashboard will stop reading your channel until you connect again.")) return;
+    await act("youtube/logout"); go(); };
+}
+
+async function doLogin(b) {
+  b.disabled = true; b.textContent = "Opening Google…";
+  try { const r = await act("youtube/login"); location.href = r.url; }
+  catch (e) { b.disabled = false; b.textContent = "Connect YouTube"; alert(e.message); }
 }
 
 async function doSync(b) {
   b.disabled = true; b.textContent = "Syncing…";
   try { const r = await act("youtube/sync"); b.textContent = "Synced"; await go(); }
-  catch (e) { b.disabled = false; b.textContent = "Sync now"; alert(e.message); }
+  catch (e) { b.disabled = false; b.textContent = "Sync now"; alert(e.message); go(); }
 }
 
 /* ---------------- YouTube ---------------- */
@@ -207,9 +222,10 @@ async function viewYoutube(v) {
   const {status, snapshot: s} = await api("youtube");
   if (!s) {
     v.innerHTML = `<div class="note">${status.client_file ? "" : "Put <code>client_secret.json</code> in <code>secrets/</code>. "}
-      ${status.token_file ? "Connected, but not synced yet." : "Not signed in yet: run <code>python -m ytp youtube login</code> in the terminal."}</div>
-      <button class="btn" id="btn-sync" ${status.token_file ? "" : "disabled"}>Sync now</button>`;
-    const b = $("#btn-sync"); if (b) b.onclick = () => doSync(b); return;
+      ${status.token_file ? "Connected, but not synced yet." : "Not connected yet. Click <b>Connect YouTube</b> and sign in with the account that owns MoonHeart."}</div>
+      ${status.token_file ? `<button class="btn" id="btn-sync">Sync now</button> <button class="btn ghost" id="btn-login">Reconnect</button>`
+                          : `<button class="btn" id="btn-login" ${status.client_file ? "" : "disabled"}>Connect YouTube</button>`}`;
+    wireYt(); return;
   }
   const ch = s.channel || {}, sn = ch.snippet || {}, st = ch.statistics || {}, br = (ch.brandingSettings || {}).channel || {};
   const t28 = s.totals_28d || {}, life = s.totals_lifetime || {};
@@ -220,7 +236,7 @@ async function viewYoutube(v) {
     ${sn.thumbnails ? `<img src="${esc((sn.thumbnails.medium || sn.thumbnails.default).url)}" alt="">` : ""}
     <div><div class="big" style="font-size:22px">${esc(sn.title)}</div>
     <div class="muted">${esc(sn.customUrl)} · created ${dt(sn.publishedAt)} · synced ${dt(s.synced_at)}</div></div>
-    <div class="spacer" style="flex:1"></div><button class="btn" id="btn-sync">Sync now</button>
+    <div class="spacer" style="flex:1"></div><button class="btn" id="btn-sync">Sync now</button> <button class="btn ghost" id="btn-login">Reconnect</button>
   </div>
   <section class="grid">
     <div class="card"><h3>Subscribers</h3><div class="big">${num(st.subscriberCount)}</div></div>
@@ -266,7 +282,7 @@ async function viewYoutube(v) {
   </section>
   <details><summary>Channel description</summary><pre>${esc(sn.description)}</pre></details>
   <details><summary>Raw snapshot (everything the sync fetched)</summary><pre>${esc(JSON.stringify(s, null, 2))}</pre></details>`;
-  $("#btn-sync").onclick = e => doSync(e.target);
+  wireYt();
 }
 
 /* ---------------- Jobs & agent I/O ---------------- */

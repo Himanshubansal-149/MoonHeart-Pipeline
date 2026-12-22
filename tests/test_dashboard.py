@@ -109,10 +109,32 @@ def test_actions_need_the_custom_header(server, settings):
 
 def test_sync_without_login_explains_what_to_do(server):
     status, body = req(server, "POST", "/api/youtube/sync", {"X-Ytp-Action": "1"})
-    assert status == 401 and "youtube login" in json.loads(body)["error"]
+    assert status == 401 and "Connect YouTube" in json.loads(body)["error"]
 
 
 def test_file_endpoint_blocks_traversal(server, settings, db):
     job = db.list_jobs()[0].id
     assert req(server, "GET", f"/api/jobs/{job}/file?path=topics.json")[0] == 200
     assert req(server, "GET", f"/api/jobs/{job}/file?path=../../.env")[0] == 404
+
+
+def test_login_from_dashboard(server, settings):
+    (settings.root / "secrets").mkdir(exist_ok=True)
+    assert req(server, "POST", "/api/youtube/login", {"X-Ytp-Action": "1"})[0] == 400   # no client file yet
+    (settings.root / "secrets" / "client_secret.json").write_text(json.dumps({"installed": {
+        "client_id": "abc.apps.googleusercontent.com", "client_secret": "x", "redirect_uris": ["http://localhost"],
+        "auth_uri": "https://accounts.google.com/o/oauth2/auth", "token_uri": "https://oauth2.googleapis.com/token"}}))
+    assert req(server, "POST", "/api/youtube/login")[0] == 403                           # header required
+    status, body = req(server, "POST", "/api/youtube/login", {"X-Ytp-Action": "1"})
+    url = json.loads(body)["url"]
+    assert status == 200 and url.startswith("https://accounts.google.com/")
+    assert f"127.0.0.1%3A{server}%2Foauth%2Fcallback" in url and "code_challenge" in url
+    assert "youtube.readonly" in url and "access_type=offline" in url
+
+
+def test_callback_rejects_unknown_state_and_cancel(server, settings):
+    status, body = req(server, "GET", "/oauth/callback?state=forged&code=abc")
+    assert status == 400 and b"Connect YouTube" in body
+    assert not (settings.root / "secrets" / "youtube_token.json").exists()
+    status, body = req(server, "GET", "/oauth/callback?error=access_denied")
+    assert status == 400 and b"Cancel" in body

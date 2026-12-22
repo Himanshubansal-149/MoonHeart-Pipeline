@@ -58,6 +58,46 @@ def make_handler(s: Settings):
         def _db(self) -> DB:
             return DB(s.db_path)
 
+        def _redirect(self, where: str) -> None:
+            self.send_response(303)
+            self.send_header("Location", where)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def _page(self, title: str, msg: str, code: int = 200) -> None:
+            import html
+            body = (f"<!DOCTYPE html><meta charset=utf-8><title>{html.escape(title)}</title>"
+                    "<body style='background:#070b1f;color:#e8ecff;font:16px Segoe UI,sans-serif;padding:40px'>"
+                    f"<h2>{html.escape(title)}</h2><p>{html.escape(msg)}</p>"
+                    "<p><a style='color:#6fb6ff' href='/#overview'>Back to the dashboard</a></p>")
+            self._send(code, body.encode("utf-8"), "text/html; charset=utf-8")
+
+        def _oauth_callback(self, q: dict) -> None:
+            from ..youtube.auth import NeedsLogin, finish_web_login
+            if q.get("error"):
+                reason = q["error"][0]
+                msg = ("You clicked Cancel or closed Google's page." if reason == "access_denied"
+                       else f"Google said: {reason}.")
+                return self._page("Not connected", msg + " Click Connect YouTube to try again.", 400)
+            state, code = (q.get("state") or [""])[0], (q.get("code") or [""])[0]
+            if not state or not code:
+                return self._page("Not connected", "Google's reply was incomplete. Try again.", 400)
+            try:
+                finish_web_login(s, state, code)
+            except NeedsLogin as e:
+                return self._page("Not connected", str(e), 400)
+            except Exception as e:
+                return self._page("Not connected", f"{e.__class__.__name__}: {e}", 500)
+            if sync_lock.acquire(blocking=False):      # pull the data straight away
+                try:
+                    from ..youtube.sync import sync
+                    sync(s)
+                except Exception:
+                    pass                               # the YouTube tab shows any problem
+                finally:
+                    sync_lock.release()
+            return self._redirect("/#youtube")
+
         # ---- routes
         def do_GET(self):
             if not self._local():
@@ -65,6 +105,8 @@ def make_handler(s: Settings):
             u = urlparse(self.path)
             parts = [unquote(p) for p in u.path.strip("/").split("/") if p]
             try:
+                if parts == ["oauth", "callback"]:
+                    return self._oauth_callback(parse_qs(u.query))
                 if not parts:
                     return self._send(200, (HERE / "index.html").read_bytes(), "text/html; charset=utf-8")
                 if parts[0] != "api":
@@ -111,6 +153,18 @@ def make_handler(s: Settings):
                     return self._json({"paused": data.set_paused(s, True)})
                 if route == "api/resume":
                     return self._json({"paused": data.set_paused(s, False)})
+                if route == "api/youtube/login":
+                    from ..youtube.auth import NeedsLogin, start_web_login
+                    port = self.server.server_address[1]
+                    try:
+                        url = start_web_login(s, f"http://127.0.0.1:{port}/oauth/callback")
+                    except NeedsLogin as e:
+                        return self._json({"error": str(e)}, 400)
+                    return self._json({"url": url})
+                if route == "api/youtube/logout":
+                    from ..youtube.auth import logout
+                    logout(s)
+                    return self._json({"ok": True})
                 if route == "api/youtube/sync":
                     from ..youtube.auth import NeedsLogin
                     from ..youtube.sync import sync
@@ -120,7 +174,7 @@ def make_handler(s: Settings):
                         snap = sync(s)
                         return self._json({"ok": True, "synced_at": snap["synced_at"], "errors": snap["errors"]})
                     except NeedsLogin as e:
-                        return self._json({"error": f"{e}. Run: python -m ytp youtube login"}, 401)
+                        return self._json({"error": f"{e}. Click Connect YouTube."}, 401)
                     finally:
                         sync_lock.release()
                 return self._json({"error": "unknown action"}, 404)
