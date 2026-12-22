@@ -268,7 +268,12 @@ def market(s: Settings) -> dict:
     pulled = d / ".pulled_at"
     return {"insights": istore.read_json(d / "insights.json"), "status": istore.read_json(d / "status.json"),
             "pulled_at": pulled.read_text(encoding="utf-8").strip() if pulled.exists() else None,
-            "has_key": bool(s.youtube_api_key)}
+            "has_key": bool(_fresh_key(s))}
+
+
+def _fresh_key(s: Settings) -> str | None:
+    from dotenv import dotenv_values
+    return dotenv_values(s.root / ".env").get("YOUTUBE_API_KEY") or s.youtube_api_key
 
 
 def home(s: Settings, db: DB) -> dict:

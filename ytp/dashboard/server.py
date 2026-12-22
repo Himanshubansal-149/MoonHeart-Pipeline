@@ -167,7 +167,8 @@ def make_handler(s: Settings):
                     if not intel_lock.acquire(blocking=False):
                         return self._json({"error": "a scan is already running"}, 409)
                     try:
-                        st = irun.run_once(s.intel_dir, s.youtube_api_key, s.channel_id)
+                        fresh = load_settings(s.root)        # picks up a key saved in .env just now
+                        st = irun.run_once(s.intel_dir, fresh.youtube_api_key, fresh.channel_id)
                     finally:
                         intel_lock.release()
                     if st.get("problem") and not st.get("ok"):
