@@ -1,0 +1,306 @@
+"""Owner CLI:  python -m ytp <command>"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import platform
+import shutil
+import sys
+
+from .config import load_settings
+from .db import DB
+from .llm import ClaudeRunner, find_claude
+from .orchestrator import INACTIVE, Orchestrator
+from .states import State, TransitionError
+
+
+def _ctx():
+    s = load_settings()
+    return s, DB(s.db_path)
+
+
+def _runner(s):
+    exe = find_claude(s.claude_bin)
+    if not exe:
+        sys.exit("claude CLI not found. Install Claude Code or set CLAUDE_BIN in .env (see `python -m ytp doctor`).")
+    return ClaudeRunner(exe, model=s.claude_model, timeout_s=s.llm_timeout_s)
+
+
+def cmd_run(a):
+    s, db = _ctx()
+    if os.environ.get("ANTHROPIC_API_KEY"):
+        print("note: ANTHROPIC_API_KEY is set in your shell; it is stripped from every claude call.")
+    rep = Orchestrator(s, db, _runner(s)).run(auto_new=not a.no_new, max_steps=a.max_steps)
+    for line in rep.progressed:
+        print("  done   ", line)
+    for line in rep.failed:
+        print("  FAILED ", line)
+    for line in rep.waiting:
+        print("  waiting", line)
+    if rep.stopped:
+        print("  STOPPED", rep.stopped)
+    if not (rep.progressed or rep.failed or rep.waiting or rep.stopped):
+        print("Nothing to do.")
+
+
+def cmd_new(a):
+    s, db = _ctx()
+    from .orchestrator import new_job_id
+    print("created", db.create_job(new_job_id()).id)
+
+
+def cmd_status(a):
+    s, db = _ctx()
+    jobs = [db.get_job(a.id)] if a.id else db.list_jobs()
+    if not jobs:
+        print("No jobs yet. `python -m ytp run` starts one.")
+    for j in jobs:
+        title = j.data.get("chosen_title", "(topic not picked)")
+        print(f"{j.id:15} {j.state.value:11} {title}")
+        if j.reason:
+            print(f"{'':15} reason: {j.reason[:400]}")
+        if a.id:
+            for h in db.history(j.id):
+                print(f"{'':15} {h['at']} {h['from_state']} -> {h['to_state']} by {h['actor']}"
+                      + (f" ({h['reason'][:120]})" if h['reason'] else ""))
+    if s.pause_file.exists():
+        print("\nPAUSED (PAUSE file present)")
+    q = db.messages_for("owner", None)
+    open_q = [m for j in jobs for m in db.messages_for("owner", j.id) if m.job_id] + q
+    if open_q:
+        print(f"\n{len(open_q)} message(s) for you: python -m ytp inbox")
+
+
+def _load_topics(s, job_id):
+    p = s.jobs_dir / job_id / "topics.json"
+    if not p.exists():
+        sys.exit(f"{job_id} has no topics.json yet; run research first.")
+    return json.loads(p.read_text(encoding="utf-8"))["topics"]
+
+
+def _fmt(n):
+    return "-" if n is None else f"{n:,}" if isinstance(n, int) else str(n)
+
+
+def cmd_topics(a):
+    s, db = _ctx()
+    p = s.jobs_dir / a.id / "topics.json"
+    if not p.exists():
+        sys.exit(f"{a.id} has no topics.json yet; run research first.")
+    rep = json.loads(p.read_text(encoding="utf-8"))
+    cov = rep.get("data_coverage", {})
+    print(f"{rep.get('candidates_considered', '?')} candidates considered. Data: Wikipedia "
+          f"{'yes' if cov.get('wikipedia') else 'no'}, YouTube {cov.get('youtube') or 'no (add YOUTUBE_API_KEY)'}")
+    for i, t in enumerate(rep["topics"], 1):
+        sc, m = t["scores"], t.get("measured", {})
+        wk, yt = m.get("wikipedia") or {}, m.get("youtube") or {}
+        print(f"\n[{i}] {t['title_idea']}    score {t['rank_score']}  ({t['confidence']} confidence)")
+        print(f"    hook: {t['hook']}")
+        print(f"    thumbnail: \"{t['thumbnail_text']}\"   alt: {' | '.join(t['alt_titles'])}")
+        print(f"    {t['category']}, {'evergreen' if t['evergreen'] else 'timely until ' + str(t['timely_until'])}, "
+              f"driver: {t['emotional_driver']}")
+        print(f"    judgement  demand {sc['demand']} curiosity {sc['curiosity_gap']} original {sc['originality']} "
+              f"visuals {sc['ease_of_visuals']} global {sc['global_appeal']} india {sc['india_appeal']} "
+              f"shorts {sc['shorts_potential']} accuracy-risk {sc['accuracy_risk']}")
+        print(f"    data       wiki EN 90d {_fmt(wk.get('en_views_90d'))}  HI 90d {_fmt(wk.get('hi_views_90d'))}  "
+              f"trend {_fmt(wk.get('trend'))}" + (f"  | YT median views {_fmt(yt.get('median_views'))}  best outlier "
+              f"{_fmt(yt.get('best_outlier'))}x  uploads/12m {_fmt(yt.get('uploads_last_12m'))}" if yt else ""))
+        if a.full:
+            print(f"    question: {t['question']}")
+            print(f"    evidence: {t['data_evidence']}")
+            print(f"    flop risk: {t['flop_risk']}")
+            print(f"    shorts: {' | '.join(t['shorts_angles'])}")
+            print(f"    misconception: {t['misconception']}")
+            top = sorted(t["rank_breakdown"].items(), key=lambda kv: kv[1], reverse=True)
+            print(f"    score parts: " + ", ".join(f"{k} {v}" for k, v in top))
+            for u, st in t.get("source_status", {}).items():
+                print(f"    - [{st}] {u}")
+            if t.get("risks"):
+                print(f"    risks: {'; '.join(t['risks'])}")
+    if not a.full:
+        print(f"\n(add --full for evidence, flop risk, shorts, score parts and sources)")
+
+
+def cmd_pick(a):
+    s, db = _ctx()
+    job = db.get_job(a.id)
+    if job.state != State.RESEARCHED:
+        sys.exit(f"{a.id} is {job.state.value}; you can pick only while it is 'researched'.")
+    topics = _load_topics(s, a.id)
+    if not 1 <= a.n <= len(topics):
+        sys.exit(f"choose 1-{len(topics)}")
+    t = topics[a.n - 1]
+    db.update_data(a.id, chosen_topic=t, chosen_title=t["title_idea"])
+    from .learning import record_pick
+    rank = record_pick(db, a.id, t.get("candidate_id", ""), a.why)
+    if a.why or (rank and rank != 1):
+        db.post_message(None, "owner", "research", "lesson",
+                        f"Owner picked '{t['title_idea']}' (ranked #{rank} of {len(topics)})"
+                        + (f" because: {a.why}" if a.why else "") + ". Learn this taste.")
+    print(f"picked: {t['title_idea']}")
+    if not job.data.get("owner_observation"):
+        print(f'next: python -m ytp note {a.id} "one thing you personally noticed about this topic"')
+
+
+def cmd_note(a):
+    s, db = _ctx()
+    db.update_data(a.id, owner_observation=a.text.strip())
+    db.post_message(a.id, "owner", "script", "handoff", f"Owner's personal observation: {a.text.strip()}")
+    print("saved.")
+
+
+def cmd_inbox(a):
+    s, db = _ctx()
+    msgs = db.messages_for(a.agent, None, include_resolved=a.all)
+    for j in db.list_jobs():
+        msgs += [m for m in db.messages_for(a.agent, j.id, include_resolved=a.all) if m.job_id]
+    if not msgs:
+        print("Inbox empty.")
+    for m in msgs:
+        done = " (resolved)" if m.resolved_at else ""
+        print(f"#{m.id} [{m.kind}] {m.job_id or 'all jobs'} from {m.sender}{done}\n    {m.body}")
+
+
+def cmd_reply(a):
+    s, db = _ctx()
+    row = db.conn.execute("SELECT * FROM messages WHERE id=?", (a.msg_id,)).fetchone()
+    if not row:
+        sys.exit("no such message")
+    db.post_message(row["job_id"], "owner", row["sender"], "handoff",
+                    f"Owner's answer to your question \"{row['body'][:200]}\": {a.text}")
+    db.resolve_message(a.msg_id, a.text)
+    print(f"answer delivered to {row['sender']}.")
+
+
+def cmd_review(a):
+    s, db = _ctx()
+    orch = Orchestrator(s, db, llm=None)
+    found = False
+    for j in db.list_jobs():
+        if j.state in (State.MEASURED, State.REJECTED):
+            continue
+        agent = orch.agents.get(j.state)
+        todo = agent.blockers(j, orch.ctx) if agent else []
+        if j.state == State.FAILED:
+            todo = [f"failed: {(j.reason or '')[:300]}\n      -> python -m ytp retry {j.id}  or  reject {j.id} \"reason\""]
+        if j.state == State.QA_PASSED:
+            todo = [f"watch jobs/{j.id}/final.mp4, then approve {j.id} or reject {j.id} \"reason\""]
+        if todo:
+            found = True
+            print(f"{j.id} [{j.state.value}] {j.data.get('chosen_title', '')}")
+            for t in todo:
+                print(f"   - {t}")
+    if not found:
+        print("Nothing needs you right now.")
+
+
+def cmd_approve(a):
+    s, db = _ctx()
+    if s.phase < 3:
+        sys.exit("approval (with the file-hash lock) arrives in phase 3.")
+    job = db.get_job(a.id)
+    try:
+        db.transition(a.id, job.state, State.APPROVED, actor="owner", reason="approved by owner")
+    except TransitionError as e:
+        sys.exit(str(e))
+    print("approved.")
+
+
+def cmd_reject(a):
+    s, db = _ctx()
+    job = db.get_job(a.id)
+    try:
+        db.transition(a.id, job.state, State.REJECTED, actor="owner", reason=a.reason)
+    except TransitionError as e:
+        sys.exit(str(e))
+    print("rejected.")
+
+
+def cmd_retry(a):
+    s, db = _ctx()
+    try:
+        print("back to", db.retry(a.id).state.value)
+    except TransitionError as e:
+        sys.exit(str(e))
+
+
+def cmd_pause(a):
+    s, _ = _ctx()
+    s.pause_file.write_text("paused by owner\n")
+    print("PAUSE file created; the pipeline stops before its next step.")
+
+
+def cmd_resume(a):
+    s, _ = _ctx()
+    s.pause_file.unlink(missing_ok=True)
+    print("PAUSE removed.")
+
+
+def cmd_doctor(a):
+    s, db = _ctx()
+    ok = True
+
+    def line(good, label, detail=""):
+        nonlocal ok
+        ok &= bool(good)
+        print(f"  [{'ok' if good else '!!'}] {label}" + (f"  {detail}" if detail else ""))
+
+    print("Environment")
+    line(sys.version_info >= (3, 11), "Python 3.11+", platform.python_version())
+    line(sys.prefix != sys.base_prefix, "running inside the project venv", sys.prefix)
+    line(not os.environ.get("ANTHROPIC_API_KEY"), "ANTHROPIC_API_KEY not set in shell",
+         "(it would be stripped anyway, but unset it)" if os.environ.get("ANTHROPIC_API_KEY") else "")
+    from dotenv import dotenv_values
+    env_keys = {k.upper() for k in dotenv_values(s.root / ".env")}
+    line("ANTHROPIC_API_KEY" not in env_keys, ".env has no ANTHROPIC_API_KEY")
+    gi = (s.root / ".gitignore").read_text(encoding="utf-8") if (s.root / ".gitignore").exists() else ""
+    line(all(x in gi for x in ("secrets/", ".env")), ".gitignore covers secrets/ and .env")
+    print("Claude Code")
+    exe = find_claude(s.claude_bin)
+    line(exe, "claude CLI found", exe or "install Claude Code or set CLAUDE_BIN in .env")
+    if exe:
+        r = ClaudeRunner(exe)
+        missing = r.required_flags_missing()
+        line(not missing, "required flags present", ", ".join(missing))
+        for f in ("--tools", "--disallowedTools", "--strict-mcp-config", "--max-turns", "--resume"):
+            print(f"       {'+' if r.supports(f) else '-'} {f}")
+    print("Later phases")
+    for tool in ("ffmpeg", "ffprobe"):
+        print(f"  [{'ok' if shutil.which(tool) else '..'}] {tool} (needed in phase 2)")
+    print("\nAll phase 1 checks passed." if ok else "\nFix the [!!] items above.")
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="ytp", description="Faceless YouTube tutorial pipeline")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    r = sub.add_parser("run", help="advance every job as far as it can go")
+    r.add_argument("--no-new", action="store_true", help="do not start a new research job")
+    r.add_argument("--max-steps", type=int, default=20)
+    r.set_defaults(f=cmd_run)
+    sub.add_parser("new", help="start a new research job").set_defaults(f=cmd_new)
+    st = sub.add_parser("status"); st.add_argument("id", nargs="?"); st.set_defaults(f=cmd_status)
+    t = sub.add_parser("topics", help="show researched topics"); t.add_argument("id")
+    t.add_argument("--full", action="store_true"); t.set_defaults(f=cmd_topics)
+    pk = sub.add_parser("pick", help="choose a topic"); pk.add_argument("id"); pk.add_argument("n", type=int)
+    pk.add_argument("--why", help="why you chose it (teaches research your taste)")
+    pk.set_defaults(f=cmd_pick)
+    n = sub.add_parser("note", help="your personal observation for this video")
+    n.add_argument("id"); n.add_argument("text"); n.set_defaults(f=cmd_note)
+    ib = sub.add_parser("inbox", help="messages from agents")
+    ib.add_argument("--agent", default="owner"); ib.add_argument("--all", action="store_true")
+    ib.set_defaults(f=cmd_inbox)
+    rp = sub.add_parser("reply", help="answer an agent's question")
+    rp.add_argument("msg_id", type=int); rp.add_argument("text"); rp.set_defaults(f=cmd_reply)
+    sub.add_parser("review", help="what needs you").set_defaults(f=cmd_review)
+    ap = sub.add_parser("approve"); ap.add_argument("id"); ap.set_defaults(f=cmd_approve)
+    rj = sub.add_parser("reject"); rj.add_argument("id"); rj.add_argument("reason"); rj.set_defaults(f=cmd_reject)
+    rt = sub.add_parser("retry", help="rerun a failed job's step"); rt.add_argument("id"); rt.set_defaults(f=cmd_retry)
+    sub.add_parser("pause").set_defaults(f=cmd_pause)
+    sub.add_parser("resume").set_defaults(f=cmd_resume)
+    sub.add_parser("doctor", help="check setup").set_defaults(f=cmd_doctor)
+    a = p.parse_args(argv)
+    try:
+        a.f(a)
+    except KeyError as e:
+        sys.exit(str(e).strip("'\""))

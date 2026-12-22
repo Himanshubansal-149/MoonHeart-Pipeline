@@ -1,0 +1,261 @@
+"""Pydantic contracts for every LLM output. Hard rules from agents/*.md live here as validators."""
+from __future__ import annotations
+
+import re
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, HttpUrl, field_validator, model_validator
+
+RECIPIENTS = ("research", "script", "factcheck", "voice", "visuals", "editor", "qa", "publisher",
+              "analytics", "owner", "all")
+
+# "Do not invent search volumes."
+SEARCH_VOLUME_RE = re.compile(
+    r"\b\d[\d,.]*\s*[kKmM]?\+?\s*(monthly\s+)?(searches|search volume|searches per month|queries/mo)", re.I)
+WELCOME_RE = re.compile(r"welcome (back )?to (my|the|our) channel|hey (guys|everyone),? welcome", re.I)
+
+
+class Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+
+# ------------------------------------------------------------------ team messaging
+class TeamMessage(Strict):
+    to: Literal[RECIPIENTS]  # type: ignore[valid-type]
+    kind: Literal["handoff", "warning", "question", "lesson", "request"]
+    body: str = Field(min_length=5, max_length=1000)
+
+
+class SelfCheck(Strict):
+    rule: str
+    passed: bool
+    note: str = ""
+
+
+class AgentEnvelope(Strict):
+    """Fields every agent returns besides its main artifact."""
+    messages: list[TeamMessage] = Field(default_factory=list, max_length=8)
+    self_check: list[SelfCheck] = Field(default_factory=list)
+
+
+# ------------------------------------------------------------------ research
+Category = Literal["space", "earth_weather", "physics", "chemistry", "technology", "internet_computing",
+                   "engineering", "biology_nature", "human_body", "everyday_life", "history_of_science"]
+
+
+class Candidate(Strict):
+    """Stage 1: a cheap idea plus the handles code needs to measure real interest."""
+    id: str = Field(pattern=r"^c\d{2}$")
+    title_idea: str = Field(min_length=10, max_length=100)
+    question: str = Field(min_length=10)
+    category: Category
+    evergreen: bool
+    wikipedia_articles: list[str] = Field(min_length=1, max_length=3,
+                                          description="exact English Wikipedia article titles most related")
+    youtube_queries: list[str] = Field(min_length=1, max_length=2,
+                                       description="what a viewer would type into YouTube search")
+    timely_hook: str | None = None
+    origin: Literal["web_search", "trending_wikipedia", "bench", "lesson", "own_idea"] = "web_search"
+
+
+class CandidatesOutput(Strict):
+    candidates: list[Candidate] = Field(min_length=16, max_length=24)
+    ideation_notes: str = Field(default="", max_length=1500)
+
+    @model_validator(mode="after")
+    def _unique(self):
+        ids = [c.id for c in self.candidates]
+        if len(ids) != len(set(ids)):
+            raise ValueError("candidate ids must be unique")
+        return self
+
+
+class Scores(Strict):
+    demand: int = Field(ge=1, le=5, description="how many people want this answered (judgement + data)")
+    curiosity_gap: int = Field(ge=1, le=5, description="how strongly the title makes people need the answer")
+    originality: int = Field(ge=1, le=5, description="fresh angle vs existing YouTube videos")
+    ease_of_visuals: int = Field(ge=1, le=5, description="explainable with diagrams/animation/free imagery")
+    global_appeal: int = Field(ge=1, le=5, description="viewers 13-40 worldwide")
+    india_appeal: int = Field(ge=1, le=5, description="relevance for the Hindi audio track audience")
+    evergreen_value: int = Field(ge=1, le=5, description="still worth watching in 2 years")
+    shorts_potential: int = Field(ge=1, le=5, description="can be cut into strong 30-60 s Shorts")
+    accuracy_risk: int = Field(ge=1, le=5, description="5 = easy to get wrong or contested; higher is worse")
+
+
+class TopicIdea(Strict):
+    candidate_id: str = Field(pattern=r"^c\d{2}$")
+    title_idea: str = Field(min_length=10, max_length=100)
+    alt_titles: list[str] = Field(min_length=2, max_length=3)
+    thumbnail_text: str = Field(min_length=1, max_length=40, description="max 4 words, true to the video")
+    hook: str = Field(min_length=10, max_length=300, description="the first spoken sentence")
+    question: str = Field(min_length=10, description="the core question the video answers")
+    category: Category
+    who_is_curious: str = Field(min_length=5)
+    search_phrasing: list[str] = Field(min_length=1, max_length=6)
+    search_phrasing_hi: list[str] = Field(default_factory=list, max_length=3,
+                                          description="how a Hindi speaker would search (Devanagari or Hinglish)")
+    why_now: str = Field(min_length=10)
+    evergreen: bool
+    timely_until: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    emotional_driver: Literal["awe", "surprise", "mystery", "utility", "fear_relief", "nostalgia", "humour"]
+    misconception: str = Field(min_length=5, description="a common wrong belief the video can correct")
+    shorts_angles: list[str] = Field(min_length=1, max_length=3)
+    sources: list[HttpUrl] = Field(min_length=2)
+    authoritative_source_count: int = Field(ge=0)
+    visual_plan: str = Field(min_length=10)
+    visualisable_without_presenter: bool
+    data_evidence: str = Field(min_length=10, description="how the measured data supports or contradicts this pick; "
+                                                          "quote numbers exactly as given")
+    flop_risk: str = Field(min_length=10, description="the strongest reason this video might fail")
+    confidence: Literal["low", "medium", "high"]
+    scores: Scores
+    risks: list[str] = Field(default_factory=list)
+
+    @field_validator("thumbnail_text")
+    @classmethod
+    def _four_words(cls, v: str) -> str:
+        if len(v.split()) > 4:
+            raise ValueError("thumbnail_text must be 4 words or fewer")
+        return v
+
+    @model_validator(mode="after")
+    def _no_volumes(self):
+        blob = " ".join([self.question, self.why_now, self.who_is_curious, self.data_evidence, *self.search_phrasing])
+        if SEARCH_VOLUME_RE.search(blob):
+            raise ValueError("contains a search-volume figure; use only the measured data provided")
+        if len({str(u) for u in self.sources}) < 2:
+            raise ValueError("needs 2+ distinct source URLs")
+        if not self.evergreen and not self.timely_until:
+            raise ValueError("timely (non-evergreen) topics need timely_until (YYYY-MM-DD)")
+        return self
+
+
+class RejectedIdea(Strict):
+    idea: str
+    reason: Literal["duplicate", "unverifiable", "piracy", "money_promise", "bypass_terms", "advice_risk",
+                    "conspiracy", "gore", "copyright_footage", "kids_primary", "weak_data", "saturated", "other"]
+    note: str = ""
+
+
+class TopicsOutput(AgentEnvelope):
+    """Stage 3 (analyst) output from the model."""
+    topics: list[TopicIdea] = Field(min_length=10, max_length=10)
+    rejected_ideas: list[RejectedIdea] = Field(default_factory=list)
+    analyst_notes: str = Field(default="", max_length=2000, description="patterns you saw in the data")
+
+
+class RankedTopic(TopicIdea):
+    """A final topic after code adds measured data, source checks and the transparent score."""
+    measured: dict = Field(default_factory=dict)
+    source_status: dict[str, str] = Field(default_factory=dict)
+    rank_score: float = 0.0
+    rank_breakdown: dict[str, float] = Field(default_factory=dict)
+
+
+class ResearchReport(AgentEnvelope):
+    """What lands in topics.json."""
+    generated_at: str
+    data_coverage: dict
+    weights_used: dict
+    topics: list[RankedTopic] = Field(min_length=10, max_length=10)
+    rejected_ideas: list[RejectedIdea] = Field(default_factory=list)
+    analyst_notes: str = ""
+    candidates_considered: int = 0
+
+
+# ------------------------------------------------------------------ script
+VisualType = Literal["diagram", "animation", "text_card", "open_imagery", "stock", "screen_recording"]
+
+
+class Claim(Strict):
+    text: str = Field(min_length=5)
+    status: Literal["sourced", "analogy"]
+    source_url: HttpUrl | None = None
+
+    @model_validator(mode="after")
+    def _sourced_has_url(self):
+        if self.status == "sourced" and not self.source_url:
+            raise ValueError(f"claim marked sourced has no source_url: {self.text[:60]!r}")
+        return self
+
+
+class Scene(Strict):
+    id: str = Field(pattern=r"^s\d{2}$")
+    narration: str = Field(min_length=10)
+    on_screen_visual: str = Field(min_length=3, description="what the viewer sees; concrete enough to draw")
+    visual_type: VisualType
+    source_url: HttpUrl | None = None
+    claims: list[Claim] = Field(default_factory=list)
+
+
+class Chapter(Strict):
+    title: str = Field(min_length=2, max_length=60)
+    scene_ids: list[str] = Field(min_length=1)
+
+
+class Misconception(Strict):
+    myth: str = Field(min_length=5)
+    correction: str = Field(min_length=5)
+    source_url: HttpUrl
+    scene_id: str
+
+
+class ScriptOutput(AgentEnvelope):
+    title_options: list[str] = Field(min_length=3, max_length=3)
+    description: str = Field(min_length=50, max_length=5000)
+    tags: list[str] = Field(min_length=3, max_length=30)
+    chapters: list[Chapter] = Field(min_length=2)
+    scenes: list[Scene] = Field(min_length=4)
+    misconception: Misconception
+    personal_observation_scene_id: str
+    structure_label: str = Field(min_length=3, description="Short name of this video's structure")
+    structure_differs_because: str = Field(min_length=10)
+    extra_sources: list[HttpUrl] = Field(default_factory=list)
+
+    @field_validator("title_options")
+    @classmethod
+    def _titles(cls, v: list[str]) -> list[str]:
+        for t in v:
+            if len(t) > 100 or len(t) < 15:
+                raise ValueError(f"title must be 15-100 chars: {t!r}")
+        if len({t.lower() for t in v}) != 3:
+            raise ValueError("title options must be distinct")
+        return v
+
+    @field_validator("tags")
+    @classmethod
+    def _tags(cls, v: list[str]) -> list[str]:
+        if sum(len(t) for t in v) + len(v) > 500:
+            raise ValueError("tags exceed YouTube's 500-character limit")
+        return v
+
+    @property
+    def word_count(self) -> int:
+        return sum(len(s.narration.split()) for s in self.scenes)
+
+    @property
+    def scene_ids(self) -> list[str]:
+        return [s.id for s in self.scenes]
+
+    @model_validator(mode="after")
+    def _structure(self):
+        ids = self.scene_ids
+        if len(ids) != len(set(ids)):
+            raise ValueError("scene ids must be unique")
+        wc = self.word_count
+        if not 600 <= wc <= 900:
+            raise ValueError(f"narration is {wc} words; must be 600-900")
+        opening = " ".join(self.scenes[0].narration.split()[:60])
+        if WELCOME_RE.search(opening):
+            raise ValueError("opening must show the result, not 'welcome to my channel'")
+        for ch in self.chapters:
+            missing = [i for i in ch.scene_ids if i not in ids]
+            if missing:
+                raise ValueError(f"chapter {ch.title!r} references unknown scenes {missing}")
+        if self.misconception.scene_id not in ids:
+            raise ValueError("misconception.scene_id is not a scene")
+        if self.personal_observation_scene_id not in ids:
+            raise ValueError("personal_observation_scene_id is not a scene")
+        if not any(c for s in self.scenes for c in s.claims):
+            raise ValueError("no claims listed; every factual statement must appear as a claim")
+        return self
