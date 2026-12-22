@@ -23,6 +23,12 @@ class Role:
 
 
 TEAM: list[Role] = [
+    Role("scout", "scout.md", "code: collects trending Shorts and videos in the niche every 3 hours",
+         "official YouTube data; the owner's reference Shorts", "a catalog of trending Shorts with their numbers",
+         "picker needs: fresh, measured numbers for every trending Short"),
+    Role("picker", "picker.md", "chooses the top 10 trending Shorts and the best one to remake",
+         "the Scout's catalog + the owner's reference Shorts", "top 10 with descriptions and tags; the best pick",
+         "breakdown needs: the best Short, why it works, and how ours will be better"),
     Role("research", "01-research.md", "finds 10 'how the world works' questions people 13-40 worldwide ask",
          "YouTube market evidence, past picks, earlier suggestions", "topics.json; owner picks one",
          "script needs: one sharp question, the evidence behind it, an honest visual plan"),

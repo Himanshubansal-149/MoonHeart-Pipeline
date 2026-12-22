@@ -104,7 +104,7 @@
 
 <script>
 "use strict";
-const TABS = [["home", "Home"], ["market", "Market insights"], ["channel", "My channel"], ["agents", "Agents"],
+const TABS = [["home", "Home"], ["shorts", "Top Shorts"], ["market", "Market insights"], ["channel", "My channel"], ["agents", "Agents"],
               ["videos", "Videos in progress"], ["talk", "Team conversation"]];
 let tab = (location.hash.slice(1).split("/")[0]) || "home", home = null;
 
@@ -480,6 +480,40 @@ function mediaBlock(key, m) {
 }
 function pretty(s) { try { return JSON.stringify(JSON.parse(s), null, 2); } catch (_) { return s; } }
 
+/* ---------------- Top Shorts: Scout + Picker ---------------- */
+async function viewShorts(v) {
+  const d = await api("shorts"), st = d.scout, pk = d.picks;
+  const fmt = n => n == null ? "–" : n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? Math.round(n / 1e3) + "K" : String(n);
+  const card = (t, big) => `<div class="card ${big ? "you" : ""}" style="margin-bottom:12px">
+    <div class="row" style="align-items:flex-start;gap:14px">
+      <a href="${esc(t.url)}" target="_blank" rel="noopener"><img src="https://i.ytimg.com/vi/${esc(t.id)}/hqdefault.jpg" alt="" style="width:${big ? 220 : 150}px;border-radius:8px"></a>
+      <div style="flex:1;min-width:260px">
+        <div><b>${big ? "Best to remake" : "#" + t.rank}</b> · <a href="${esc(t.url)}" target="_blank" rel="noopener">${esc(t.title)}</a></div>
+        <div class="small muted">${esc(t.channel)} · ${fmt(t.numbers.channel_subs)} subscribers · ${t.seconds} s · ${t.numbers.age_days} days old</div>
+        <div class="row small" style="margin:6px 0"><span class="pill plain">${fmt(t.numbers.views)} views</span><span class="pill plain">${fmt(t.numbers.views_per_hour)} views / hour</span>
+          ${t.numbers.recent_views_per_hour != null ? `<span class="pill plain">${fmt(t.numbers.recent_views_per_hour)} / hour lately</span>` : ""}
+          <span class="pill plain">${t.numbers.views_per_sub}× its subscribers</span>${t.numbers.like_rate != null ? `<span class="pill plain">${(t.numbers.like_rate * 100).toFixed(1)}% liked</span>` : ""}</div>
+        <p><span class="muted">Hook:</span> ${esc(t.hook)}</p>
+        <p><span class="muted">Why it works:</span> ${esc(t.why_it_works)}</p>
+        <p><span class="muted">Our better version:</span> ${esc(t.our_better_version)}</p>
+        <p><span class="muted">Animation plan:</span> ${esc(t.animated_visual_plan)}</p>
+        ${t.risks ? `<p class="small"><span class="muted">Watch out:</span> ${esc(t.risks)}</p>` : ""}
+        ${t.tags.length ? `<div class="small">${t.tags.map(x => `<span class="kw">${esc(x)}</span>`).join(" ")}</div>` : '<div class="small muted">no tags (uses hashtags in the title/description)</div>'}
+        <details><summary class="small">Full description</summary><pre>${esc(t.description)}</pre></details>
+      </div></div></div>`;
+  v.innerHTML = `<div class="card"><div class="row"><b>Scout</b>
+      <span class="small muted">${st ? `last run ${ago(st.at)} · ` : ""}tracking ${num(d.tracked)} space videos (${num(d.shorts)} Shorts, ${num(d.videos)} longer) from ${num(d.channels_seen)} channels · watching ${num(d.channels_watched)} winning channels</span>
+      <div class="spacer"></div>
+      <button class="btn ghost small" id="b-scout" ${d.busy.scout ? "disabled" : ""}>${d.busy.scout ? "Scouting…" : "Scout now"}</button>
+      <button class="btn small" id="b-pick" ${d.busy.picker ? "disabled" : ""}>${d.busy.picker ? "Picking…" : "Pick top 10 again"}</button></div>
+    <div class="small muted" style="margin-top:4px">The Scout runs in the cloud every 3 hours. The Picker ranks every trending Short by its real numbers, then chooses the 10 we can remake best with animation only.</div></div>
+  ${pk ? `<h2>Best one to remake</h2>${card(pk.best, true)}<div class="note small">${esc(pk.best_reason)}</div>
+    <h2>Top 10 trending Shorts <span class="muted">· picked ${ago(pk.at)} from ${pk.considered} trending Shorts</span></h2>
+    ${pk.top10.map(t => card(t, false)).join("")}` : `<div class="note">No picks yet. Click <b>Pick top 10 again</b>.</div>`}`;
+  $("#b-scout").onclick = e => doAct(e.target, "scout/run", null, "Starting…");
+  $("#b-pick").onclick = e => doAct(e.target, "picker/run", null, "Starting…");
+}
+
 /* ---------------- Videos ---------------- */
 function projectList(ps) {
   if (!ps.length) return `<div class="note">No videos in progress. Click <b>Run agents now</b> to start research for the next video.</div>`;
@@ -600,7 +634,7 @@ async function viewTalk(v) {
   $("#who").onchange = draw; $("#open").onchange = draw; draw();
 }
 
-const VIEWS = {home: viewHome, market: viewMarket, channel: viewChannel, agents: viewAgents, videos: viewVideos, talk: viewTalk};
+const VIEWS = {home: viewHome, shorts: viewShorts, market: viewMarket, channel: viewChannel, agents: viewAgents, videos: viewVideos, talk: viewTalk};
 $("#btn-reload").onclick = go;
 $("#btn-pause").onclick = e => doAct(e.target, home && home.paused ? "resume" : "pause");
 $("#btn-run").onclick = e => doAct(e.target, "run", null, "Starting…");

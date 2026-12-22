@@ -62,7 +62,7 @@ def pull(root: Path, d: Path) -> str:
             name = info.filename
             if info.is_dir() or name.startswith(("/", "\\")) or ".." in Path(name).parts:
                 continue
-            if not (name.startswith(("scans/", "daily/")) or name in ("insights.json", "status.json")):
+            if not (name.startswith(("scans/", "daily/", "scout/")) or name in ("insights.json", "status.json")):
                 continue
             target = d / name
             target.parent.mkdir(parents=True, exist_ok=True)

@@ -47,6 +47,12 @@ jobs:
           YTP_CHANNEL_ID: ${{ vars.YTP_CHANNEL_ID }}
         run: python -m ytp intel scan --store store
 
+      - name: Scout trending Shorts in the niche
+        if: always()
+        env:
+          YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
+        run: python -m ytp scout --store store
+
       - name: Save results
         if: always()
         run: |

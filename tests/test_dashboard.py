@@ -60,7 +60,7 @@ def test_job_file_cannot_escape_the_job_folder(settings, db):
 
 def test_team_lists_all_ten_agents(settings, db):
     team = data.team(settings, db)
-    assert [a["name"] for a in team][:2] == ["research", "script"] and len(team) == 10
+    assert [a["name"] for a in team][:4] == ["scout", "picker", "research", "script"] and len(team) == 12
     assert "script" in next(a for a in team if a["name"] == "factcheck")["independent_of"]
 
 
@@ -155,7 +155,7 @@ def test_home_speaks_plainly(server):
     h = json.loads(body)
     assert status == 200 and h["needs_you"][0]["next"] == "Waiting for you: pick one of the 10 topics"
     names = [a["name"] for a in h["agents"]]
-    assert names[:3] == ["Market scanner", "Researcher", "Writer"]
+    assert names[:3] == ["Market scanner", "Scout", "Picker"]
     assert next(a for a in h["agents"] if a["name"] == "Fact-checker")["status"] == "off"   # phase 1
     assert next(a for a in h["agents"] if a["name"] == "Narrator")["status"] == "off"   # built, phase 2
     assert next(a for a in h["agents"] if a["name"] == "Video editor")["status"] == "off"

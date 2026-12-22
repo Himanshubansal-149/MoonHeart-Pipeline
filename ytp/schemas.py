@@ -398,3 +398,21 @@ class ThumbnailPlan(Strict):
 class ShotListOutput(AgentEnvelope):
     scenes: list[SceneShots] = Field(min_length=4)
     thumbnail: ThumbnailPlan
+
+
+# ------------------------------------------------------------------ picker (rebuilt team)
+class PickedVideo(Strict):
+    id: str = Field(pattern=r"^[\w-]{11}$")
+    rank: int = Field(ge=1, le=10)
+    subject: str = Field(min_length=3, max_length=60, description="what it is about, e.g. 'pulsar spin speed'")
+    hook: str = Field(min_length=5, max_length=160, description="the one-line hook that makes people stop scrolling")
+    why_it_works: str = Field(min_length=20, max_length=400)
+    our_better_version: str = Field(min_length=20, max_length=400, description="how we make it better, in our own words")
+    animated_visual_plan: str = Field(min_length=20, max_length=300, description="animation only, no real photos")
+    risks: str = Field(default="", max_length=300)
+
+
+class PickerOutput(AgentEnvelope):
+    top10: list[PickedVideo] = Field(min_length=10, max_length=10)
+    best_id: str = Field(pattern=r"^[\w-]{11}$")
+    best_reason: str = Field(min_length=20, max_length=500)

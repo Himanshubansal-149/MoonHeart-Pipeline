@@ -322,6 +322,34 @@ def cmd_autopilot(a):
           f"{cfg['per_week']} videos/week | hourly task installed: {ap.installed()}")
 
 
+def cmd_scout(a):
+    from pathlib import Path
+    from .config import load_settings
+    from .intel.scan import ScanError
+    from .team import scout
+    s = load_settings()
+    d = Path(a.store).resolve() if a.store else s.intel_dir
+    try:
+        st = scout.run(d, s.root, s.youtube_api_key)
+    except ScanError as e:
+        sys.exit(f"problem: {e}")
+    print(f"looked at {st['new_videos_seen']} new videos, kept {st['kept']}; tracking {st['tracked']} "
+          f"({st['shorts']} Shorts) from {st['watched_channels']} watched channels; {st['quota_used']} quota units")
+    for e in st["errors"]:
+        print("  note:", e)
+
+
+def cmd_picker(a):
+    from .agents.base import Ctx
+    from .team.picker import PickerAgent
+    s, db = _ctx()
+    r = PickerAgent().pick(Ctx(s, db, _runner(s)))
+    print(f"top 10 of {r['considered']} trending Shorts:")
+    for t in r["top10"]:
+        print(f" {t['rank']:>2}. {t['title'][:70]}  ({t['numbers']['views']:,} views)  {t['url']}")
+    print(f"\nbest to remake: {r['best']['title']}\n  {r['best_reason']}")
+
+
 def cmd_intel(a):
     from pathlib import Path
     from .config import load_settings
@@ -423,6 +451,11 @@ def main(argv=None):
     apx.add_argument("--focus", help="category to stay in, e.g. space ('' = any)")
     apx.add_argument("--per-week", type=int, help="new videos per week (1-14)")
     apx.set_defaults(f=cmd_autopilot)
+    sc = sub.add_parser("scout", help="Scout: collect trending Shorts and videos in the niche")
+    sc.add_argument("--store", help="folder for the data (the cloud schedule uses this)")
+    sc.set_defaults(f=cmd_scout)
+    pk = sub.add_parser("picker", help="Picker: choose the top 10 trending Shorts and the best one to remake")
+    pk.set_defaults(f=cmd_picker)
     it = sub.add_parser("intel", help="market scan: scan now, pull the cloud's results, or show them")
     it.add_argument("action", choices=["scan", "pull", "show"])
     it.add_argument("--store", help="folder to keep the data in (default data/intel)")
