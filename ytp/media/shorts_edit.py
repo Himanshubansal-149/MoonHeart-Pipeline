@@ -70,6 +70,17 @@ def starfield(path: Path, seed: int = 3) -> Path:
     return path
 
 
+def starfield_behind_globe(star: Path, zoom: float) -> Path:
+    """The starfield with a dark disc where the planet sits, so stars never show through its night side."""
+    r = int(W / 2 / 1.15 * zoom * 0.97)          # globe_box adds a 15% margin around the planet
+    out = star.with_name(f"{star.stem}_globe{r}.png")
+    if not out.exists():
+        img = Image.open(star).convert("RGB")
+        ImageDraw.Draw(img).ellipse((W // 2 - r, GLOBE_Y + W // 2 - r, W // 2 + r, GLOBE_Y + W // 2 + r), fill=(0, 0, 0))
+        img.save(out)
+    return out
+
+
 def _is_emoji(ch: str) -> bool:
     o = ord(ch)
     return o >= 0x2190 and not (0x3000 <= o <= 0x9FFF) or o in (0xFE0F, 0x200D)
@@ -228,6 +239,8 @@ def render_scene(sc: Scene, star: Path, out: Path, card: Path | None = None) -> 
     else:
         graph = graph.replace("[base]", "[o]")
     looped = ["-stream_loop", "-1"] if sc.loop else []
+    if sc.frame == "globe":
+        star = starfield_behind_globe(star, min(z0, z1))
     cmd = [ffmpeg(), "-v", "error", "-y", *looped, "-ss", f"{sc.src_start}", "-t", f"{src_len}", "-i", str(sc.clip),
            "-loop", "1", "-t", f"{D}", "-i", str(star), *extra, "-filter_complex", graph, "-map", "[o]",
            "-t", f"{D}", "-r", str(FPS), "-an", "-c:v", "libx264", "-preset", "fast", "-crf", "16", str(out)]

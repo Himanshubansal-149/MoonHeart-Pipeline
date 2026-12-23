@@ -211,7 +211,7 @@ class ShortsEditor(LLMAgent):
             cut_at = round(b - LOOP_TAIL_S, 2) if tail else b
             sc = self._shot(clip, a, cut_at, e.speed, fx.get("start", "start"), fx.get("framing", "fill"), notes, e.n)
             for edge in getattr(self, "_edges", {}).get(e.n, []):
-                sc.crop = trim(sc.crop, edge)
+                sc.crop = trim(sc.crop, edge, globe=sc.frame == "globe")
             sc.zoom, sc.text, sc.flash_in = ZOOM[e.move], e.headline, e.enter == "flash"
             sc.effects = list(LOOK[e.look])
             if e.enter == "fade_in":
@@ -280,9 +280,15 @@ class ShortsEditor(LLMAgent):
         return checks
 
 
-def trim(crop: tuple[int, int, int, int], edge: str, keep: float = 0.82) -> tuple[int, int, int, int]:
-    """Cut one edge off a crop box (a date stamp, a label) and keep its shape: the box shrinks away from that edge."""
+def trim(crop: tuple[int, int, int, int], edge: str, keep: float = 0.82,
+         globe: bool = False) -> tuple[int, int, int, int]:
+    """Cut one edge off a crop box (a date stamp, a label) and keep its shape: the box shrinks away from that edge.
+    A globe box shrinks evenly into its margin instead, so the planet stays whole and centred."""
     x, y, w, h = crop
+    if globe:
+        k = 0.9                                   # globe_box leaves a 15% margin: the planet still fits
+        nw, nh = int(w * k) // 2 * 2, int(h * k) // 2 * 2
+        return (x + (w - nw) // 2, y + (h - nh) // 2, nw, nh)
     nw, nh = int(w * keep) // 2 * 2, int(h * keep) // 2 * 2
     cx, cy = x + (w - nw) // 2, y + (h - nh) // 2          # centred on the other axis
     return {"bottom": (cx, y, nw, nh), "top": (cx, y + h - nh, nw, nh),

@@ -25,6 +25,7 @@ from . import editor, footage, narrator, reviewer
 MAX_ROUNDS = 2
 PER_SEARCH = 4
 MAX_POOL = 30
+MIN_FIT = 5            # a replacement must fit at least this well, or the scene keeps its clip
 ACT_ON = {"medium", "high"}
 NEXT_LOOK = {"darken": "natural", "drain_colour": "natural", "natural": "punch", "punch": "natural",
              "warm": "natural", "cool": "natural"}
@@ -56,6 +57,7 @@ class Fixer(LLMAgent):
         d = narrator.production_dir(root, vid)
         self._trace_dir = d / "trace"
         log = self._load(d)
+        self._looked = {int(n) for n, o in log["overrides"].items() if o.get("look")}
         status = "ready"
         for rnd in range(1, max_rounds + 1):
             e = editor.latest(root, vid)
@@ -76,6 +78,12 @@ class Fixer(LLMAgent):
                 break
             applied = self.apply(ctx, d, vid, actions, log, skipped)
             atomic_write(d / "fixes.json", json.dumps(log, indent=2, ensure_ascii=False))
+            if not applied:               # everything failed or was too weak: re-cutting would change nothing
+                status = "stuck"
+                log["rounds"].append({"round": len(log["rounds"]) + 1, "at": _iso(now), "before": rv["verdict"],
+                                      "applied": [], "skipped": skipped, "after": rv["verdict"],
+                                      "note": "no fix could be applied; the owner must decide"})
+                break
             self.editor_cls().run_on(ctx, video_id=vid, force=True, now=now, reuse_plan=True)
             after = self.reviewer_cls().run_on(ctx, video_id=vid, force=True, now=now)
             log["rounds"].append({"round": len(log["rounds"]) + 1, "at": _iso(now), "before": rv["verdict"],
@@ -99,6 +107,7 @@ class Fixer(LLMAgent):
         except (OSError, ValueError):
             log = {}
         return {"overrides": log.get("overrides", {}), "rejected": log.get("rejected", {}),
+                "broken": log.get("broken", []),
                 "rounds": log.get("rounds", []), "status": log.get("status", "")}
 
     # ---------------------------------------------------------------- what to do
@@ -121,8 +130,8 @@ class Fixer(LLMAgent):
                     a["edges"].append(i["edge"])
                 elif i["fix"] == "change_headline" and i.get("new_headline"):
                     a["headline"] = i["new_headline"]
-                elif i["fix"] == "change_look" and s["n"] in plan:
-                    a["look"] = NEXT_LOOK[plan[s["n"]]["look"]]
+                elif i["fix"] == "change_look" and s["n"] in plan and s["n"] not in self._looked:
+                    a["look"] = NEXT_LOOK[plan[s["n"]]["look"]]   # once per scene: no flip-flopping
         # a measured black screen that was not planned: undo darkening looks on the scenes it falls in
         times = {p["n"]: (c["start_s"], c["end_s"]) for p, c in zip(e["plan"]["scenes"], e["cuts"])}
         for m in rv.get("measurements", []):
@@ -211,7 +220,7 @@ class Fixer(LLMAgent):
                         c = self.fetch(u)
                     except http.HttpError:
                         continue
-                    if not c or c.problem or c.key in pool:
+                    if not c or c.problem or c.key in pool or c.key in log.get("broken", []):
                         continue
                     self.fits(c)
                     t = self.thumb(c.thumb, thumbs / f"{c.key}.jpg") if not c.problem and c.thumb else None
@@ -220,6 +229,7 @@ class Fixer(LLMAgent):
         self._pool = pool
         self._need = sorted(replace)
         self._rejected = {int(k): set(v) for k, v in log["rejected"].items()}
+        self._neighbours = {n: {current.get(n - 1), current.get(n + 1)} - {None} for n in replace}
         listing = [{"image": i + 1, "in_our_library": k in lib, **c.brief()} for i, (k, c) in enumerate(pool.items())]
         task = {"scenes_to_fix": [{"n": n, "line": next((s.get("narration", "") for s in f["scenes"] if s["n"] == n), ""),
                                    "reviewer_said": a["why"], "searched": a["replace"],
@@ -233,6 +243,10 @@ class Fixer(LLMAgent):
         done: list[str] = []
         by_n = {s["n"]: s for s in f["scenes"]}
         for p in picks.picks:
+            if p.fit < MIN_FIT:
+                skipped.append(f"scene {p.n}: the best replacement only fits {p.fit}/10, so the scene keeps its clip "
+                               f"(needs footage like: {', '.join(replace[p.n]['replace'])})")
+                continue
             path, key = None, None
             for k in (p.clip, p.backup):
                 if not k:
@@ -245,6 +259,8 @@ class Fixer(LLMAgent):
                     break
                 except (http.HttpError, OSError) as ex:
                     skipped.append(f"scene {p.n}: could not download {k}: {ex}")
+                    if k not in log.setdefault("broken", []):
+                        log["broken"].append(k)     # never offered again
             if path is None:
                 skipped.append(f"scene {p.n}: no replacement clip could be fetched")
                 continue
@@ -274,6 +290,9 @@ class Fixer(LLMAgent):
                     problems.append(f"scene {p.n}: '{k}' was already rejected for this scene; pick another")
             if p.backup == p.clip:
                 problems.append(f"scene {p.n}: the backup must differ from the clip")
+            near = {p.clip, p.backup} & self._neighbours.get(p.n, set())
+            if near:
+                problems.append(f"scene {p.n}: {sorted(near)} is already used by the scene next to it; vary the Short")
         if problems:
             raise SemanticError("; ".join(problems))
         return out

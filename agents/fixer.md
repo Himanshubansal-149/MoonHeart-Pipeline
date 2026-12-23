@@ -18,7 +18,9 @@ headlines, looks) and will re-cut and re-review the Short after you.
 - `framing`: `globe` for one round object on black; `fill` for anything that should fill the screen.
 - `start`: the part of the clip that looks best. `fit`: be honest, 1 to 10.
 - Give a `backup` from the candidates if there is a second good one.
-- If nothing fits well, still pick the closest and say in `gaps` what footage would work.
+- Never use the clip of the scene right before or after: the Short must keep changing.
+- If nothing fits well, still pick the closest with an honest low `fit` (under 5 keeps the old clip) and say
+  in `gaps` what footage would work.
 
 ## Rules
 - Pick only from the candidates listed. Never a clip from `do_not_use`.

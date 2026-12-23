@@ -852,3 +852,30 @@ def test_fixer_undoes_a_darkening_look_that_made_a_black_screen():
                                           "detail": "6.6-10.0 s"}]}
     acts, _ = Fixer().actions(rv, e)
     assert acts == {2: {"replace": [], "why": [], "edges": [], "look": "natural"}}
+
+
+def test_starfield_has_a_dark_disc_behind_the_globe(tmp_path):
+    from PIL import Image
+    from ytp.media import shorts_edit as se
+    star = se.starfield(tmp_path / "stars.png")
+    holed = se.starfield_behind_globe(star, 1.0)
+    a = np.asarray(Image.open(holed))
+    assert a[se.GLOBE_Y + 540 - 300:se.GLOBE_Y + 540 + 300, 240:840].max() == 0      # no stars inside the planet
+    assert np.asarray(Image.open(star)).max() > 0 and a[:300].max() > 0               # stars elsewhere
+
+
+def test_fixer_rejects_a_neighbours_clip():
+    from ytp.schemas import FootagePicks
+    from ytp.team.fixer import Fixer
+    f = Fixer()
+    f._need, f._pool, f._rejected = [3], {"ocean": 1, "forest": 1}, {}
+    f._neighbours = {3: {"ocean"}}
+    with pytest.raises(Exception, match="scene next to it"):
+        f.check_picks(FootagePicks.model_validate({"picks": [{"n": 3, "clip": "ocean", "framing": "fill",
+                                                              "start": "start", "fit": 6, "why": "the oceans drain"}]}))
+
+
+def test_trim_on_a_globe_zooms_evenly():
+    from ytp.team.editor import trim
+    x, y, w, h = trim((1000, 100, 1000, 1000), "bottom", globe=True)
+    assert w == h == 900 and (x, y) == (1050, 150)          # centred: the planet is never sliced
