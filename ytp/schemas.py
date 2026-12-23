@@ -657,3 +657,13 @@ class ReviewOutput(AgentEnvelope):
     summary: str = Field(min_length=20, max_length=500)
     best_moment: str = Field(min_length=5, max_length=200)
     top_fixes: list[str] = Field(default_factory=list, max_length=5)
+
+
+# ------------------------------------------------------------------ packager
+class PackageOutput(AgentEnvelope):
+    title: str = Field(min_length=15, max_length=70, description="the YouTube title: curiosity, not clickbait; at most 1 emoji")
+    opening: str = Field(min_length=30, max_length=400, description="2-4 short lines in MoonHeart's voice that pull the viewer in")
+    hashtags: list[str] = Field(min_length=3, max_length=5, description="#Shorts plus 2-4 more")
+    tags: list[str] = Field(min_length=5, max_length=15, description="search tags, plain words, no #")
+    pinned_comment: str = Field(min_length=15, max_length=300, description="a question that makes people answer")
+    title_options: list[str] = Field(min_length=2, max_length=4, description="other titles you considered")

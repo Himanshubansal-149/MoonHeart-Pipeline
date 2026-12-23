@@ -1,0 +1,1 @@
+# Lines the owner rejected. One per line. The Packager never uses them again.

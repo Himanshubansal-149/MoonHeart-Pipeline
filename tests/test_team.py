@@ -879,3 +879,35 @@ def test_trim_on_a_globe_zooms_evenly():
     from ytp.team.editor import trim
     x, y, w, h = trim((1000, 100, 1000, 1000), "bottom", globe=True)
     assert w == h == 900 and (x, y) == (1050, 150)          # centred: the planet is never sliced
+
+
+# ---------------------------------------------------------------- packager
+def test_packager_writes_a_checked_package_with_credits(edited, db):
+    from ytp.team import packager
+    settings, vid, d = edited
+    (settings.root / "brand" / "rejected_copy.txt").write_text("# rejected\nThe moon keeps its secrets\n", "utf-8")
+    good = {"title": "What if Earth lost its oceans tonight? 🌊", "opening": "Under the silver moon, the seas fall silent.\n"
+            "Watch the world wake without its oceans.", "hashtags": ["#Shorts", "#Space", "#Earth"],
+            "tags": ["what if earth lost its oceans", "space shorts", "earth facts", "ocean", "planet earth"],
+            "pinned_comment": "Which piece of Earth would you never let go?", "title_options": ["Earth without oceans", "Seas gone"]}
+    bad = {**good, "title": "NASA SHOWS EARTH WITHOUT OCEANS IN 1000 YEARS 🌊🌍",
+           "opening": "The moon keeps its secrets. You won't believe this.", "hashtags": ["#NASA", "#space shorts", "#Earth"],
+           "pinned_comment": "Tell us in the comments below."}
+    runner = FakeRunner([bad, good])
+    p = packager.Packager().run_on(Ctx(settings, db, runner), now=NOW)
+    rep = runner.calls[1]["prompt"]
+    for msg in ("at most one emoji", "not be in capitals", "clickbait", "never NASA or ESA in the title",
+                "numbers ['1000']", "must include #Shorts", "no spaces", "no #NASA", "must be a question",
+                "rejected by the owner"):
+        assert msg in rep, msg
+    assert "MoonHeart" in runner.calls[0]["prompt"] or "channel" in runner.calls[0]["prompt"]
+    desc = p["description"]
+    assert desc.startswith("Under the silver moon") and "#Shorts #Space #Earth" in desc
+    assert "Visuals: NASA SVS." in desc and "Music: original phonk made by MoonHeart." in desc and "AI voice" in desc
+    assert "Sources:" in desc and "science.nasa.gov/sun/facts" in desc
+    up = p["upload"]
+    assert up["status"] == {"privacyStatus": "private", "selfDeclaredMadeForKids": False, "containsSyntheticMedia": False,
+                            "embeddable": True, "license": "youtube"}
+    assert up["snippet"]["categoryId"] == "28" and up["snippet"]["title"] == good["title"]
+    assert p["review_verdict"] == "not reviewed" and (d / "package.md").exists()
+    assert packager.Packager().run_on(Ctx(settings, db, FakeRunner([])), now=NOW) == p     # same cut: not redone

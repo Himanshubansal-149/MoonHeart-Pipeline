@@ -468,6 +468,20 @@ def cmd_fixer(a):
     print(f"  video: {d / 'short.mp4'}\n  review: {d / 'review.md'}")
 
 
+def cmd_packager(a):
+    from .agents.base import Ctx
+    from .team.narrator import production_dir
+    from .team.packager import Packager
+    s, db = _ctx()
+    p = Packager().run_on(Ctx(s, db, _runner(s)), video_id=a.id, force=a.again)
+    print(f"title: {p['title']}   (review: {p['review_verdict']})")
+    print("  other options: " + " | ".join(p["title_options"]))
+    print("  description:\n    " + p["description"].replace("\n", "\n    "))
+    print("  tags: " + ", ".join(p["tags"]))
+    print("  pinned comment: " + p["pinned_comment"])
+    print(f"  copy-ready: {production_dir(s.root, p['based_on']) / 'package.md'}")
+
+
 def cmd_intel(a):
     from pathlib import Path
     from .config import load_settings
@@ -602,6 +616,10 @@ def main(argv=None):
     fx.add_argument("--id", help="another remade video instead of the latest")
     fx.add_argument("--rounds", type=int, default=2, help="how many fix-and-review rounds at most (default 2)")
     fx.set_defaults(f=cmd_fixer)
+    pg = sub.add_parser("packager", help="Packager: title, description with credits, hashtags, tags, pinned comment")
+    pg.add_argument("--id", help="another remade video instead of the latest")
+    pg.add_argument("--again", action="store_true", help="write it again even if this cut was packaged")
+    pg.set_defaults(f=cmd_packager)
     it = sub.add_parser("intel", help="market scan: scan now, pull the cloud's results, or show them")
     it.add_argument("action", choices=["scan", "pull", "show"])
     it.add_argument("--store", help="folder to keep the data in (default data/intel)")
