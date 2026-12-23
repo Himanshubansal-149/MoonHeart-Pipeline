@@ -540,6 +540,7 @@ async function viewRemake(v) {
     ${footageBlock(d.footage, d.busy.footage)}
     ${editBlock(d.edit, d.busy.cutter, d.voice && d.footage)}
     ${reviewBlock(d.review, d.busy.reviewer, d.edit)}
+    ${fixBlock(d.fixes, d.busy.fixer, d.review)}
     <div class="grid2">
       <div class="card"><h3>Why ours is better</h3><ul>${r.why_better.map(x => `<li>${esc(x)}</li>`).join("")}</ul>
         <h3>Not copied</h3><ul class="small">${r.not_copied.map(x => `<li>${esc(x)}</li>`).join("")}</ul></div>
@@ -561,12 +562,24 @@ async function viewRemake(v) {
   $("#b-remake").onclick = e => doAct(e.target, "remaker/run", null, "Starting…");
   const bn = $("#b-voice");
   if (bn) bn.onclick = e => doAct(e.target, "narrator/run", null, "Starting…");
+  const bfx = $("#b-fix");
+  if (bfx) bfx.onclick = e => doAct(e.target, "fixer/run", null, "Starting…");
   const brv = $("#b-review");
   if (brv) brv.onclick = e => doAct(e.target, "reviewer/run", null, "Starting…");
   const be = $("#b-edit");
   if (be) be.onclick = e => doAct(e.target, "cutter/run", null, "Starting…");
   const bf = $("#b-footage");
   if (bf) bf.onclick = e => doAct(e.target, "footage/run", null, "Starting…");
+}
+
+function fixBlock(f, busy, review) {
+  const btn = label => `<button class="btn small" id="b-fix" ${busy || !review ? "disabled" : ""}>${busy ? "Fixing…" : label}</button>`;
+  if (!f || !f.rounds.length) return `<div class="card"><div class="row"><b>🛠️ Fixer</b><span class="small muted">${review ? (review.verdict === "ready" ? "nothing to fix" : "the review's fixes are not applied yet") : "needs a review first"}</span><div class="spacer"></div>${btn("Fix it")}</div></div>`;
+  const st = {ready: "✅ Ready", fix: "🛠️ Still has issues", redo: "❌ Needs a redo", stuck: "✋ Needs you"}[f.status] || f.status;
+  return `<div class="card"><div class="row"><b>🛠️ Fixer</b><span class="pill">${st}</span><span class="small muted">${f.rounds.length} round(s) · ${ago(f.at)}</span><div class="spacer"></div>${btn("Fix again")}</div>
+    ${f.rounds.map(r => `<p class="small"><b>Round ${r.round}:</b> ${esc(r.before)} → ${esc(r.after)}${r.note ? " · " + esc(r.note) : ""}</p>
+      ${r.applied.length ? `<ul class="small">${r.applied.map(x => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}
+      ${r.skipped.length ? `<ul class="small muted">${r.skipped.map(x => `<li>not fixed: ${esc(x)}</li>`).join("")}</ul>` : ""}`).join("")}</div>`;
 }
 
 function reviewBlock(r, busy, edit) {

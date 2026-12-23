@@ -62,7 +62,8 @@ class ShortsEditor(LLMAgent):
     measure = staticmethod(loudness)
 
     def run_on(self, ctx: Ctx, video_id: str | None = None, force: bool = False,
-               now: datetime | None = None) -> dict:
+               now: datetime | None = None, reuse_plan: bool = False) -> dict:
+        """reuse_plan: keep the last edit's creative plan (no Claude call); the Fixer re-cuts this way."""
         now = now or datetime.now(timezone.utc)
         root = ctx.settings.root
         r = footage.FootageScout._remake(root, video_id)
@@ -104,7 +105,18 @@ class ShortsEditor(LLMAgent):
         prompt = "\n\n".join([SAFETY, "YOUR BRIEF:\n" + brief,
                               "TASK INPUT:\n" + json.dumps(task, ensure_ascii=False, indent=1),
                               self.output_contract()])
-        plan, _, _ = self.ask(ctx, prompt, EditPlan, self.check_plan, images=images or None)
+        old = latest(root, vid) if reuse_plan else None
+        if old and sorted(p["n"] for p in old["plan"]["scenes"]) == sorted(self._ns):
+            plan = EditPlan.model_validate(old["plan"])
+        else:
+            plan, _, _ = self.ask(ctx, prompt, EditPlan, self.check_plan, images=images or None)
+        fixes = load_fixes(d)
+        self._edges = {}
+        for s in plan.scenes:                      # the Fixer's overrides win over the plan
+            o = fixes.get(str(s.n), {})
+            s.headline = o.get("headline") or s.headline
+            s.look = o.get("look") or s.look
+            self._edges[s.n] = o.get("crop_edges", [])
 
         notes: list[str] = []
         scenes, sections = self.cut(v, f, plan, notes)
@@ -198,6 +210,8 @@ class ShortsEditor(LLMAgent):
                     and b - a >= LOOP_TAIL_S + 1.0)
             cut_at = round(b - LOOP_TAIL_S, 2) if tail else b
             sc = self._shot(clip, a, cut_at, e.speed, fx.get("start", "start"), fx.get("framing", "fill"), notes, e.n)
+            for edge in getattr(self, "_edges", {}).get(e.n, []):
+                sc.crop = trim(sc.crop, edge)
             sc.zoom, sc.text, sc.flash_in = ZOOM[e.move], e.headline, e.enter == "flash"
             sc.effects = list(LOOK[e.look])
             if e.enter == "fade_in":
@@ -264,6 +278,23 @@ class ShortsEditor(LLMAgent):
         if not checks["loudness_ok"]:
             notes.append(f"loudness is {lufs} LUFS; YouTube plays at about {TARGET_LUFS:g}")
         return checks
+
+
+def trim(crop: tuple[int, int, int, int], edge: str, keep: float = 0.82) -> tuple[int, int, int, int]:
+    """Cut one edge off a crop box (a date stamp, a label) and keep its shape: the box shrinks away from that edge."""
+    x, y, w, h = crop
+    nw, nh = int(w * keep) // 2 * 2, int(h * keep) // 2 * 2
+    cx, cy = x + (w - nw) // 2, y + (h - nh) // 2          # centred on the other axis
+    return {"bottom": (cx, y, nw, nh), "top": (cx, y + h - nh, nw, nh),
+            "left": (x + w - nw, cy, nw, nh), "right": (x, cy, nw, nh)}[edge]
+
+
+def load_fixes(d: Path) -> dict:
+    """The Fixer's per-scene overrides: {"<n>": {"headline", "look", "crop_edges"}}."""
+    try:
+        return json.loads((d / "fixes.json").read_text(encoding="utf-8")).get("overrides", {})
+    except (OSError, ValueError):
+        return {}
 
 
 def latest(root: Path, vid: str) -> dict | None:

@@ -448,6 +448,26 @@ def cmd_reviewer(a):
     print(f"  report: {production_dir(s.root, r['based_on']) / 'review.md'}")
 
 
+def cmd_fixer(a):
+    from .agents.base import Ctx
+    from .team.fixer import Fixer
+    from .team.narrator import production_dir
+    s, db = _ctx()
+    f = Fixer().run_on(Ctx(s, db, _runner(s)), video_id=a.id, max_rounds=a.rounds)
+    print(f"fixer: {f['status'].upper()} after {len(f['rounds'])} round(s)")
+    for r in f["rounds"]:
+        sc = r.get("scores_after")
+        print(f"  round {r['round']}: {r['before']} -> {r['after']}"
+              + (f"  (hook {sc['hook']}, visuals {sc['visuals']}, story {sc['story']})" if sc else "")
+              + (f"  {r['note']}" if r.get("note") else ""))
+        for x in r["applied"]:
+            print("    fixed:", x)
+        for x in r["skipped"]:
+            print("    not fixed:", x)
+    d = production_dir(s.root, f["based_on"])
+    print(f"  video: {d / 'short.mp4'}\n  review: {d / 'review.md'}")
+
+
 def cmd_intel(a):
     from pathlib import Path
     from .config import load_settings
@@ -578,6 +598,10 @@ def main(argv=None):
     rv.add_argument("--id", help="another remade video instead of the latest")
     rv.add_argument("--again", action="store_true", help="review it again even if this cut was reviewed")
     rv.set_defaults(f=cmd_reviewer)
+    fx = sub.add_parser("fixer", help="Fixer: apply the review's fixes, re-cut and re-review until ready")
+    fx.add_argument("--id", help="another remade video instead of the latest")
+    fx.add_argument("--rounds", type=int, default=2, help="how many fix-and-review rounds at most (default 2)")
+    fx.set_defaults(f=cmd_fixer)
     it = sub.add_parser("intel", help="market scan: scan now, pull the cloud's results, or show them")
     it.add_argument("action", choices=["scan", "pull", "show"])
     it.add_argument("--store", help="folder to keep the data in (default data/intel)")

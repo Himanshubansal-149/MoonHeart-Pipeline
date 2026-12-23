@@ -758,3 +758,97 @@ def test_reviewer_merges_measurements_and_frame_review(edited, db, monkeypatch):
     assert "Needs fixes" in md and "crop the bottom edge" in md and "city lights at night" in md
     assert (d / "review" / "f01.jpg").exists() and r["frames"][0]["file"] == "f01.jpg"
     assert reviewer.Reviewer().run_on(Ctx(settings, db, FakeRunner([])), now=NOW) == r    # same cut: not reviewed twice
+
+
+# ---------------------------------------------------------------- fixer
+def test_trim_cuts_one_edge_and_keeps_the_shape():
+    from ytp.team.editor import trim
+    x, y, w, h = trim((100, 0, 1214, 2160), "bottom")
+    assert y == 0 and abs(w / h - 1214 / 2160) < 0.01 and h < 2160 and x > 100
+    assert trim((0, 0, 1000, 1000), "left")[0] == 1000 - trim((0, 0, 1000, 1000), "left")[2]
+
+
+def test_fixer_applies_fixes_recuts_and_rereviews(edited, db, monkeypatch):
+    from ytp.media import footage as fs
+    from ytp.team import editor, fixer, reviewer
+    settings, vid, d = edited
+    media = settings.media
+    (media / "footage" / "svs4823.mp4").write_bytes(b"x")
+    led = json.loads((media / "footage" / "licences.json").read_text("utf-8"))
+    led["svs4823.mp4"] = {"source": "svs", "page": "https://science.nasa.gov/svs/draining/", "title": "Draining the Oceans",
+                          "credit": "Helen-Nicole Kostis", "credit_line": "NASA's Goddard Space Flight Center Scientific "
+                          "Visualization Studio", "licence": "NASA media usage guidelines", "seconds": 37.0}
+    (media / "footage" / "licences.json").write_text(json.dumps(led), "utf-8")
+    fj = json.loads((d / "footage.json").read_text("utf-8"))
+    fj["scenes"][1].update(clip="earth", file=fj["scenes"][0]["file"], title="Spinning Earth")   # scene 2 uses earth
+    (d / "footage.json").write_text(json.dumps(fj), "utf-8")
+    e = editor.latest(settings.root, vid)
+    issue = lambda sev, fix, **kw: {"frame": 1, "kind": "baked_text", "severity": sev, "what": "a date stamp at the bottom",
+                                    "fix": fix, "search": kw.get("search"), "edge": kw.get("edge"),
+                                    "new_headline": kw.get("nh")}
+    review = {"at": "x", "based_on": vid, "edit_at": e["at"], "verdict": "fix", "claude_verdict": "fix",
+              "scores": {"hook": 8, "visuals": 4, "story": 7, "text_and_captions": 6, "pacing": 5},
+              "scenes": [{"n": 1, "score": 6, "matches_line": True, "issues": [issue("high", "crop_edge", edge="bottom")]},
+                         {"n": 2, "score": 3, "matches_line": False,
+                          "issues": [issue("high", "replace_clip", search="ocean drain seafloor"),
+                                     issue("high", "crop_edge", edge="left")]},
+                         {"n": 3, "score": 7, "matches_line": True,
+                          "issues": [issue("medium", "change_headline", nh="No SUN ☀️"), issue("low", "change_look")]}],
+              "measurements": [{"check": "no unplanned black screens", "ok": True, "severity": "high", "detail": "none"}]}
+    (d / "review.json").write_text(json.dumps(review), "utf-8")
+    calls = []
+
+    class FakeEditor:
+        def run_on(self, ctx, video_id=None, force=False, now=None, reuse_plan=False):
+            calls.append(("edit", force, reuse_plan))
+            ed = editor.latest(settings.root, vid)
+            ed["at"] = "2026-12-23T13:00:00Z"
+            (d / "edit.json").write_text(json.dumps(ed), "utf-8")
+            return ed
+
+    class FakeReviewer:
+        def run_on(self, ctx, video_id=None, force=False, now=None):
+            calls.append(("review", force))
+            r = {**review, "edit_at": "2026-12-23T13:00:00Z", "verdict": "ready", "scenes": []}
+            (d / "review.json").write_text(json.dumps(r), "utf-8")
+            return r
+    web = fs.Clip("svs999", "svs", "https://science.nasa.gov/svs/x/", "Seafloor map with labels",
+                  thumb="https://assets.science.nasa.gov/t.jpg", files=["https://assets.science.nasa.gov/x_1080p30.mp4"])
+    monkeypatch.setattr(fixer.Fixer, "editor_cls", FakeEditor)
+    monkeypatch.setattr(fixer.Fixer, "reviewer_cls", FakeReviewer)
+    monkeypatch.setattr(fixer.Fixer, "search", staticmethod(lambda q: [web.page]))
+    monkeypatch.setattr(fixer.Fixer, "fetch", staticmethod(lambda u: web))
+    monkeypatch.setattr(fixer.Fixer, "fits", staticmethod(lambda c: c))
+    shot = lambda *a: (a[-1].parent.mkdir(parents=True, exist_ok=True), a[-1].write_bytes(b"\xff\xd8\xff j"))[1] and a[-1]
+    monkeypatch.setattr(fixer.Fixer, "thumb", staticmethod(lambda url, out: shot(out)))
+    monkeypatch.setattr(fixer.Fixer, "grab", staticmethod(lambda video, at, out: shot(out)))
+    monkeypatch.setattr(fixer.Fixer, "download", staticmethod(lambda media, c: pytest.fail("library clip needs no download")))
+    pick = lambda clip: {"picks": [{"n": 2, "clip": clip, "backup": None, "framing": "fill", "start": "start", "fit": 8,
+                                    "why": "the oceans drain away"}], "gaps": []}
+    runner = FakeRunner([pick("earth"), pick("svs4823")])   # 'earth' is scene 2's current clip: rejected
+    out = fixer.Fixer().run_on(Ctx(settings, db, runner), now=NOW)
+    assert "already rejected" in runner.calls[1]["prompt"]
+    assert len(runner.calls[0]["images"]) == 4                         # earth, sun, svs4823 from the library + 1 web
+    assert calls == [("edit", True, True), ("review", True)]           # re-cut with the same plan, then re-reviewed
+    assert out["status"] == "ready" and out["based_on"] == vid and len(out["rounds"]) == 1
+    r1 = out["rounds"][0]
+    assert r1["before"] == "fix" and r1["after"] == "ready"
+    assert "scene 1: crop the bottom edge" in r1["applied"] and "scene 3: headline → No SUN ☀️" in r1["applied"]
+    assert not any("left edge" in x for x in r1["applied"])          # scene 2 gets a new clip instead of a crop
+    assert not any("look" in x for x in r1["applied"])               # low-severity issues are left alone
+    ov = json.loads((d / "fixes.json").read_text("utf-8"))["overrides"]
+    assert ov["1"]["crop_edges"] == ["bottom"] and ov["3"]["headline"] == "No SUN ☀️"
+    f = json.loads((d / "footage.json").read_text("utf-8"))
+    s2 = next(s for s in f["scenes"] if s["n"] == 2)
+    assert s2["clip"] == "svs4823" and s2["file"].endswith("svs4823.mp4") and s2["replaced"] == ["earth"]
+    assert "Scientific Visualization Studio" in f["description_credit"]
+
+
+def test_fixer_undoes_a_darkening_look_that_made_a_black_screen():
+    from ytp.team.fixer import Fixer
+    e = {"plan": {"scenes": [{"n": 1, "look": "natural"}, {"n": 2, "look": "darken"}]},
+         "cuts": [{"start_s": 0, "end_s": 3}, {"start_s": 3, "end_s": 10}]}
+    rv = {"scenes": [], "measurements": [{"check": "no unplanned black screens", "ok": False, "severity": "high",
+                                          "detail": "6.6-10.0 s"}]}
+    acts, _ = Fixer().actions(rv, e)
+    assert acts == {2: {"replace": [], "why": [], "edges": [], "look": "natural"}}
