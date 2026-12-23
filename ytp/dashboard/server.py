@@ -235,7 +235,8 @@ def make_handler(s: Settings):
                         return self._json({"error": str(e)}, 400)
                     finally:
                         intel_lock.release()
-                if route in ("api/scout/run", "api/picker/run", "api/breakdown/run", "api/remaker/run", "api/narrator/run"):
+                if route in ("api/scout/run", "api/picker/run", "api/breakdown/run", "api/remaker/run", "api/narrator/run",
+                             "api/footage/run"):
                     return self._json({"result": views.team_run(s, route.split("/")[1])})
                 if route == "api/voice/choose":
                     return self._json({"result": views.voice_choose(s, body)})

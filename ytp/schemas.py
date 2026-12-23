@@ -575,3 +575,29 @@ class RemakeOutput(AgentEnvelope):
     facts: list[SourcedFact] = Field(default_factory=list, max_length=10)
     loops: bool = Field(description="the last scene flows straight back into the first")
     not_copied: list[str] = Field(min_length=1, max_length=6, description="what we deliberately did differently from the original")
+
+
+# ------------------------------------------------------------------ footage scout
+class SceneSearch(Strict):
+    n: int = Field(ge=1)
+    need: str = Field(min_length=5, max_length=200, description="the real footage this scene needs, concretely")
+    queries: list[str] = Field(min_length=1, max_length=3, description="2-5 plain words each, as NASA/ESA title it")
+
+
+class FootageSearch(AgentEnvelope):
+    scenes: list[SceneSearch] = Field(min_length=1, max_length=14)
+
+
+class FootagePick(Strict):
+    n: int = Field(ge=1)
+    clip: str = Field(min_length=3, max_length=80, description="a candidate key from the list")
+    backup: str | None = Field(default=None, max_length=80, description="a different candidate key, or null")
+    framing: Literal["globe", "fill"] = Field(description="globe: a round object centred on stars; fill: crop to fill the screen")
+    start: Literal["start", "middle", "end"] = Field(description="which part of the clip to use")
+    fit: int = Field(ge=1, le=10, description="how well it shows the scene: 10 perfect, 5 loosely related")
+    why: str = Field(min_length=10, max_length=300)
+
+
+class FootagePicks(AgentEnvelope):
+    picks: list[FootagePick] = Field(min_length=1, max_length=14)
+    gaps: list[str] = Field(default_factory=list, max_length=8, description="scenes nothing fits well, and what would")

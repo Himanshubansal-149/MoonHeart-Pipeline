@@ -448,3 +448,142 @@ def test_dashboard_serves_only_known_production_files(settings):
     assert views.production_file(settings, "abcdefghijk", "voice.wav")[1] == "audio/wav"
     assert views.production_file(settings, "abcdefghijk", "secret.txt") is None
     assert views.production_file(settings, "../../secrets", "voice.wav") is None
+
+
+# ---------------------------------------------------------------- footage scout
+SVS_PAGE = """<meta property="og:title" content="Spinning Earth - NASA Science">
+<meta property="og:image" content="https://assets.science.nasa.gov/x/earth-preview.jpg">
+"caption":"NASA Science" "caption":"Rotating 3D Earth with clouds"
+https://assets.science.nasa.gov/content/dam/science/cds/svs/a005570/Earth_spin_1080p60.mp4
+https://assets.science.nasa.gov/content/dam/science/cds/svs/a005570/Earth_spin_2160p30.mp4
+https://assets.science.nasa.gov/content/dam/science/cds/svs/a005570/Earth_spin_2160p60.mp4
+https://assets.science.nasa.gov/content/dam/science/cds/svs/a005570/Earth_spin_labeled_2160p30.mp4
+https://assets.science.nasa.gov/content/dam/science/cds/svs/a005570/Earth_spin_dome_4k.mp4
+<h2 class="wp-block-heading" id="section_credits">Credits</h2><p><strong>Data visualizer</strong></p><ul><li>Kel Elkins</li></ul>
+<p data-legacy-id="5570">This page was originally published on the NASA SVS website as visualization ID <strong>#5570</strong>.</p>"""
+
+
+def esa_page(vid, title="Zoom into a galaxy", credit="NASA, ESA and M. Kornmesser<br />Music: Some Band - Song"):
+    return (f'<h1>{title}</h1><p>A zoom into a galaxy far away.</p><strong>Credit:</strong>'
+            f'<div class="credit"><p>{credit}</p></div> Duration: 40 s Frame rate: 30 fps '
+            f'https://cdn.esahubble.org/archives/videos/ultra_hd/{vid}.mp4 '
+            f'https://cdn.esahubble.org/archives/videos/hd_1080p25_screen/{vid}.mp4')
+
+
+def test_svs_page_gives_the_best_clean_file_and_credits():
+    from ytp.media import footage as fs
+    c = fs.svs_parse("https://science.nasa.gov/svs/spinning-earth/", SVS_PAGE)
+    assert c.key == "svs5570" and c.title == "Spinning Earth" and not c.problem
+    assert c.files[0].endswith("Earth_spin_2160p30.mp4")          # 4K at 30 fps first
+    assert not any("labeled" in u or "dome" in u for u in c.files)  # no labels, no dome masters
+    assert c.credit.startswith("Data visualizer Kel Elkins") and "Rotating 3D Earth" in c.description
+    assert "Scientific Visualization Studio" in c.credit_line()
+    bad = fs.svs_parse("https://science.nasa.gov/svs/x/", SVS_PAGE.replace("Kel Elkins", "© Some Company 2024"))
+    assert bad.problem == "credits name a copyright holder"
+
+
+def test_esa_page_drops_music_and_rejects_unusable_clips():
+    from ytp.media import footage as fs
+    c = fs.esa_parse("esahubble", "https://esahubble.org/videos/heic1301a/", esa_page("heic1301a"))
+    assert c.key == "esahubble_heic1301a" and c.duration_s == 40 and not c.problem
+    assert "Music" not in c.credit and c.files[0].endswith("/ultra_hd/heic1301a.mp4")
+    assert c.credit_line() == "ESA/Hubble (NASA, ESA and M. Kornmesser), CC BY 4.0"
+    ep = fs.esa_parse("esahubble", "https://esahubble.org/videos/hubblecast99a/",
+                      esa_page("hubblecast99a", "Hubblecast 99: big discoveries"))
+    assert ep.problem == "a presented episode, not footage"
+    stock = fs.esa_parse("esahubble", "https://esahubble.org/videos/x1/", esa_page("x1", credit="Shutterstock/Someone"))
+    assert stock.problem == "credits name a copyright holder"
+    sd = fs.esa_parse("esahubble", "https://esahubble.org/videos/old/", "<h1>Old</h1> Duration: 20 s")
+    assert sd.problem == "no HD video file"
+
+
+def _fake_web(tmp):
+    from ytp.media import footage as fs
+    pages = {f"https://esahubble.org/videos/v{i}/": fs.esa_parse("esahubble", f"https://esahubble.org/videos/v{i}/",
+                                                                 esa_page(f"v{i}", f"Clip {i}")) for i in range(5)}
+    pages["https://esahubble.org/videos/hubblecast1/"] = fs.esa_parse(
+        "esahubble", "https://esahubble.org/videos/hubblecast1/", esa_page("hubblecast1", "Hubblecast 1: hello"))
+
+    def search(q):
+        return list(pages)
+
+    def thumb(url, out):
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_bytes(b"\xff\xd8\xff fake jpeg")
+        return out
+    downloads = []
+
+    def download(root, clip):
+        downloads.append(clip.key)
+        p = root / "data" / "footage" / f"{clip.key}.mp4"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(b"video")
+        if clip.key == "esahubble_v0":
+            raise http.HttpError(503, clip.files[0])
+        return p
+    return search, pages.get, thumb, download, downloads
+
+
+def test_footage_scout_picks_downloads_and_credits(remade, db, monkeypatch, tmp_path):
+    from ytp.team import footage
+    settings, best = remade
+    search, fetch, thumb, download, downloads = _fake_web(tmp_path)
+    monkeypatch.setattr(footage.FootageScout, "search", staticmethod(search))
+    monkeypatch.setattr(footage.FootageScout, "fetch", staticmethod(fetch))
+    monkeypatch.setattr(footage.FootageScout, "thumb", staticmethod(thumb))
+    monkeypatch.setattr(footage.FootageScout, "download", staticmethod(download))
+    monkeypatch.setattr(footage.FootageScout, "fits", staticmethod(lambda c: c))
+    queries = {"scenes": [{"n": n, "need": "the whole Earth turning", "queries": ["spinning earth"]} for n in (1, 2, 3)]}
+    pick = lambda n, clip, backup=None: {"n": n, "clip": clip, "backup": backup, "framing": "globe", "start": "start",
+                                        "fit": 8, "why": "a big clear planet"}
+    bad = {"picks": [pick(1, "esahubble_v1"), pick(2, "esahubble_v1"), pick(3, "esahubble_v1")]}     # 3 uses
+    invented = {"picks": [pick(1, "svs999"), pick(2, "esahubble_v2"), pick(3, "esahubble_hubblecast1")]}
+    good = {"picks": [pick(1, "esahubble_v0", "esahubble_v3"), pick(2, "esahubble_v1"), pick(3, "esahubble_v2")],
+            "gaps": []}
+    runner = FakeRunner([queries, bad, invented, good])
+    f = footage.FootageScout().run_on(Ctx(settings, db, runner), now=NOW)
+    assert runner.calls[0]["images"] is None and runner.calls[0]["tools"] == []
+    assert len(runner.calls[1]["images"]) == 5            # the presented episode never reaches Claude
+    assert "at most 2 scenes" in runner.calls[2]["prompt"]
+    assert "svs999" in runner.calls[3]["prompt"] and "hubblecast1" in runner.calls[3]["prompt"]
+    assert [s["clip"] for s in f["scenes"]] == ["esahubble_v3", "esahubble_v1", "esahubble_v2"]   # v0 failed: backup
+    assert any("could not download esahubble_v0" in n for n in f["notes"])
+    assert f["description_credit"].startswith("Visuals: ESA/Hubble") and "Not endorsed" in f["description_credit"]
+    d = settings.root / "data" / "production" / f["based_on"]
+    assert (d / "footage.json").exists() and "Credit for the description" in (d / "footage.md").read_text("utf-8")
+    again = footage.FootageScout().run_on(Ctx(settings, db, FakeRunner([])), now=NOW)   # idempotent: no new calls
+    assert again == f
+
+
+def test_footage_download_falls_back_to_a_smaller_file(tmp_path, monkeypatch):
+    from ytp.media import footage as fs
+    big, hd = ("https://assets.science.nasa.gov/content/dam/science/cds/svs/a1/x_2160p30.mp4",
+               "https://assets.science.nasa.gov/content/dam/science/cds/svs/a1/x_1080p30.mp4")
+    c = fs.Clip("svs1", "svs", "https://science.nasa.gov/svs/x/", "X", files=[big, hd, "https://evil.example/x.mp4"])
+    monkeypatch.setattr(fs.http, "is_public_http_url", lambda u: True)
+    monkeypatch.setattr(fs, "_size", lambda u: fs.MAX_BYTES + 1 if u == big else None)
+    tries = []
+
+    def get(u, out):
+        tries.append(u)
+        if len(tries) == 1:
+            raise TimeoutError("slow")          # first try of the HD file times out, the retry works
+        out.write_bytes(b"video")
+    monkeypatch.setattr(fs, "_get_file", get)
+    monkeypatch.setattr(fs, "probe_seconds", lambda p: 12.0)
+    out = fs.download(tmp_path, c)
+    assert out.read_bytes() == b"video" and tries == [hd, hd] and c.files == [hd] and c.duration_s == 12.0
+    led = json.loads((tmp_path / "data" / "footage" / "licences.json").read_text("utf-8"))
+    assert led["svs1.mp4"]["licence"].startswith("NASA media usage") and "drop the clip's audio" in led["svs1.mp4"]["rules"]
+    c2 = fs.Clip("svs2", "svs", "p", "Y", files=["https://evil.example/y.mp4"])
+    with pytest.raises(fs.http.HttpError, match="not a NASA/ESA file address"):
+        fs.download(tmp_path, c2)
+
+
+def test_footage_fits_drops_files_too_big_to_download(monkeypatch):
+    from ytp.media import footage as fs
+    c = fs.Clip("svs1", "svs", "p", "X", files=["a_2160p30.mp4", "a_1080p30.mp4"])
+    monkeypatch.setattr(fs, "_size", lambda u: fs.MAX_BYTES * 3 if "2160" in u else 50_000_000)
+    assert fs.fits(c).files == ["a_1080p30.mp4"] and not c.problem
+    d = fs.Clip("svs2", "svs", "p", "Y", files=["b_2160p30.mp4"])
+    assert fs.fits(d).problem == "every file is too large"

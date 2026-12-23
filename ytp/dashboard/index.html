@@ -537,6 +537,7 @@ async function viewRemake(v) {
         <span class="pill plain">${r.facts.length} sourced facts</span>${r.loops ? '<span class="pill plain">loops</span>' : ""}
         <span class="muted">remake of <a href="${esc(r.original.url)}" target="_blank" rel="noopener">${esc(r.original.title)}</a> · written ${ago(r.at)}</span></div></div>
     ${voiceBlock(d.voice, d.busy.narrator)}
+    ${footageBlock(d.footage, d.busy.footage)}
     <div class="grid2">
       <div class="card"><h3>Why ours is better</h3><ul>${r.why_better.map(x => `<li>${esc(x)}</li>`).join("")}</ul>
         <h3>Not copied</h3><ul class="small">${r.not_copied.map(x => `<li>${esc(x)}</li>`).join("")}</ul></div>
@@ -558,6 +559,19 @@ async function viewRemake(v) {
   $("#b-remake").onclick = e => doAct(e.target, "remaker/run", null, "Starting…");
   const bn = $("#b-voice");
   if (bn) bn.onclick = e => doAct(e.target, "narrator/run", null, "Starting…");
+  const bf = $("#b-footage");
+  if (bf) bf.onclick = e => doAct(e.target, "footage/run", null, "Starting…");
+}
+
+function footageBlock(f, busy) {
+  const btn = label => `<button class="btn small" id="b-footage" ${busy ? "disabled" : ""}>${busy ? "Searching NASA and ESA…" : label}</button>`;
+  if (!f) return `<div class="card"><div class="row"><b>🛰️ Footage</b><span class="small muted">no NASA or ESA clips chosen yet</span><div class="spacer"></div>${btn("Find the footage")}</div></div>`;
+  return `<div class="card"><div class="row"><b>🛰️ Footage</b><span class="small muted">${f.candidates} usable clips found · chosen ${ago(f.at)}</span><div class="spacer"></div>${btn("Search again")}</div>
+    <table class="small" style="width:100%;margin-top:6px">${f.scenes.map(s => `<tr><td>${s.n}</td><td>${s.start_s}–${s.end_s} s</td>
+      <td>${s.clip ? `<a href="${esc(s.page)}" target="_blank" rel="noopener">${esc(s.title)}</a>` : "<b>none</b>"}<br><span class="muted">${esc(s.why)}</span></td>
+      <td><span class="pill plain">fit ${s.fit}/10</span></td><td class="muted">${esc(s.framing)}</td></tr>`).join("")}</table>
+    ${f.gaps.length ? `<p class="small"><b>Gaps:</b> ${f.gaps.map(esc).join("; ")}</p>` : ""}
+    <p class="small"><span class="muted">Credit for the description:</span> ${esc(f.description_credit)}</p></div>`;
 }
 
 function voiceBlock(v, busy) {

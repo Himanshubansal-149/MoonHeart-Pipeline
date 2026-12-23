@@ -85,6 +85,36 @@ def get_json(url: str, ttl_s: int = 86400, timeout: int = 20) -> Any:
     return data
 
 
+def get_text(url: str, ttl_s: int = 86400, timeout: int = 30) -> str | None:
+    """A web page as text (cached like get_json); None if it does not exist."""
+    cp = _cache_path("text:" + url)
+    if cp and cp.exists() and time.time() - cp.stat().st_mtime < ttl_s:
+        return json.loads(cp.read_text(encoding="utf-8"))
+    req = urllib.request.Request(url, headers={"User-Agent": UA})
+    text = None
+    for attempt in range(3):
+        _pace(url)
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                text = r.read().decode("utf-8", "replace")
+            break
+        except urllib.error.HTTPError as e:
+            if e.code in (404, 410):
+                break
+            if e.code in (429, 500, 502, 503, 520) and attempt < 2:
+                time.sleep(3 * 2 ** attempt)
+                continue
+            raise HttpError(e.code, url) from None
+        except (urllib.error.URLError, TimeoutError, socket.timeout) as e:
+            if attempt < 2:
+                time.sleep(2)
+                continue
+            raise HttpError(None, url, str(getattr(e, "reason", e))) from None
+    if cp:
+        cp.write_text(json.dumps(text), encoding="utf-8")
+    return text
+
+
 def is_public_http_url(url: str) -> bool:
     p = urllib.parse.urlsplit(url)
     if p.scheme not in ("http", "https") or not p.hostname:

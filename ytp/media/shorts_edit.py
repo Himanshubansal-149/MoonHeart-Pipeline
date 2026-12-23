@@ -1,0 +1,222 @@
+"""Vertical Short editor: footage scenes + on-screen text + word-by-word captions + voice over music.
+
+A scene says which clip to use, which part, how to frame it ("globe": a square around a centred planet on
+a starfield; "fill": a 9:16 crop that fills the screen), its effects, and its on-screen text.
+Everything is rendered with FFmpeg (bundled with imageio-ffmpeg) and Pillow; nothing else is needed.
+"""
+from __future__ import annotations
+
+import json
+import subprocess
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import numpy as np
+from PIL import Image, ImageDraw, ImageFont
+
+from .audio import ffmpeg
+
+W, H, FPS = 1080, 1920, 30
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+FONT = "C:/Windows/Fonts/seguibl.ttf"          # Segoe UI Black: the heavy Shorts look
+EMOJI = "C:/Windows/Fonts/seguiemj.ttf"
+YELLOW, WHITE = (255, 212, 0, 255), (255, 255, 255, 255)
+GLOBE_Y = 400                                   # top of the 1080x1080 planet area
+
+
+@dataclass
+class Scene:
+    start_s: float
+    end_s: float
+    clip: Path
+    src_start: float = 0.0
+    speed: float = 1.0
+    frame: str = "globe"                        # "globe" | "fill"
+    crop: tuple[int, int, int, int] | None = None   # x, y, w, h in source pixels
+    zoom: tuple[float, float] = (1.0, 1.08)     # zoom at scene start -> end
+    effects: list[str] = field(default_factory=list)   # extra FFmpeg filters ({D} = scene seconds)
+    flash_in: bool = False                      # white flash on the cut
+    text: str = ""
+
+    @property
+    def dur(self) -> float:
+        return round(self.end_s - self.start_s, 3)
+
+
+def run(cmd: list[str], cwd: Path | None = None) -> None:
+    if cmd and "-nostdin" not in cmd:
+        cmd = [cmd[0], "-nostdin", *cmd[1:]]               # FFmpeg can hang on Windows waiting for console input
+    p = subprocess.run(cmd, cwd=cwd, stdin=subprocess.DEVNULL, timeout=1800, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                       creationflags=NO_WINDOW)
+    if p.returncode != 0:
+        raise RuntimeError(f"ffmpeg failed: {p.stderr[-1500:]}")
+
+
+# ---------------------------------------------------------------- stills
+def starfield(path: Path, seed: int = 3) -> Path:
+    rng = np.random.default_rng(seed)
+    img = np.zeros((H, W, 3), np.float32)
+    n = 900
+    ys, xs = rng.integers(0, H, n), rng.integers(0, W, n)
+    b = rng.power(6, n) * 0.9
+    tint = rng.choice([[1, 1, 1], [0.8, 0.9, 1], [1, 0.95, 0.85]], n)
+    for y, x, v, c in zip(ys, xs, b, tint):
+        img[y, x] = np.array(c) * v
+        if v > 0.75:                                   # a few bigger, glowing stars
+            img[max(0, y - 1):y + 2, max(0, x - 1):x + 2] = np.maximum(img[max(0, y - 1):y + 2, max(0, x - 1):x + 2],
+                                                                       np.array(c) * v * 0.45)
+    Image.fromarray((img.clip(0, 1) * 255).astype(np.uint8)).save(path)
+    return path
+
+
+def _is_emoji(ch: str) -> bool:
+    o = ord(ch)
+    return o >= 0x2190 and not (0x3000 <= o <= 0x9FFF) or o in (0xFE0F, 0x200D)
+
+
+def text_card(text: str, path: Path, size: int = 96) -> Path:
+    """Big headline: UPPERCASE words in yellow, others white, black outline, colour emoji."""
+    font, emo = ImageFont.truetype(FONT, size), ImageFont.truetype(EMOJI, int(size * 0.86))
+    img = Image.new("RGBA", (W, int(size * 2.2)), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    runs: list[tuple[str, bool]] = []                  # (text, is_emoji)
+    for ch in text:
+        e = _is_emoji(ch)
+        if runs and runs[-1][1] == e:
+            runs[-1] = (runs[-1][0] + ch, e)
+        else:
+            runs.append((ch, e))
+    widths = [d.textlength(t, font=emo if e else font) for t, e in runs]
+    x = (W - sum(widths)) / 2
+    y = int(size * 0.45)
+    for (t, e), w in zip(runs, widths):
+        if e:
+            d.text((x, y + size * 0.08), t, font=emo, embedded_color=True)
+        else:
+            cx = x
+            for word in t.split(" "):
+                col = YELLOW if word.isupper() and len(word) > 1 else WHITE
+                d.text((cx, y), word, font=font, fill=col, stroke_width=max(6, size // 12), stroke_fill=(0, 0, 0, 255))
+                cx += d.textlength(word + " ", font=font)
+        x += w
+    img.save(path)
+    return path
+
+
+# ---------------------------------------------------------------- captions
+def _ass_time(t: float) -> str:
+    cs = int(round(t * 100))
+    return f"{cs // 360000}:{cs // 6000 % 60:02d}:{cs // 100 % 60:02d}.{cs % 100:02d}"
+
+
+def captions_ass(lines: list[dict], path: Path, y: int = 1380, size: int = 84, per_chunk: int = 3) -> Path:
+    """Word-by-word captions: chunks of up to 3 words, the spoken word in yellow with a little pop."""
+    head = f"""[Script Info]
+ScriptType: v4.00+
+PlayResX: {W}
+PlayResY: {H}
+WrapStyle: 2
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Cap,Segoe UI Black,{size},&H00FFFFFF,&H00FFFFFF,&H00000000,&H96000000,0,0,0,0,100,100,0,0,1,7,3,5,40,40,0,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+"""
+    ev = []
+    allw = [w for ln in lines for w in ln["words"]]
+    nxt = {id(w): (allw[k + 1]["start_s"] if k + 1 < len(allw) else 1e9) for k, w in enumerate(allw)}
+    for ln in lines:
+        words = ln["words"]
+        for c in range(0, len(words), per_chunk):
+            chunk = words[c:c + per_chunk]
+            for i, w in enumerate(chunk):
+                start = w["start_s"]
+                end = chunk[i + 1]["start_s"] if i + 1 < len(chunk) else min(w["end_s"] + 0.12, nxt[id(w)] - 0.01)
+                parts = []
+                for j, o in enumerate(chunk):
+                    t = o["w"].upper().replace("{", "(").replace("}", ")")
+                    parts.append(r"{\c&H00D4FF&\t(0,80,\fscx112\fscy112)\t(80,160,\fscx100\fscy100)}" + t + r"{\c&HFFFFFF&}"
+                                 if j == i else t)
+                ev.append(f"Dialogue: 0,{_ass_time(start)},{_ass_time(end)},Cap,,0,0,0,,{{\\pos({W // 2},{y})}}"
+                          + " ".join(parts))
+    path.write_text(head + "\n".join(ev) + "\n", encoding="utf-8")
+    return path
+
+
+# ---------------------------------------------------------------- scenes
+def render_scene(sc: Scene, star: Path, out: Path, card: Path | None = None) -> Path:
+    D = sc.dur
+    src_len = D * sc.speed + 0.2
+    z0, z1 = sc.zoom
+    if sc.frame == "globe":
+        side = 1200
+        x, y, w, h = sc.crop
+        frame = (f"crop={w}:{h}:{x}:{y},scale={side}:{side},"
+                 f"zoompan=z='{z0}+({z1}-{z0})*on/{max(1, int(D * FPS))}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'"
+                 f":d=1:s=1080x1080:fps={FPS}")
+    else:
+        x, y, w, h = sc.crop
+        frame = (f"crop={w}:{h}:{x}:{y},scale=1240:2204,"
+                 f"zoompan=z='{z0}+({z1}-{z0})*on/{max(1, int(D * FPS))}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'"
+                 f":d=1:s={W}x{H}:fps={FPS}")
+    fx = [e.format(D=D) for e in sc.effects]
+    if sc.flash_in:
+        fx.append("fade=in:st=0:d=0.14:color=white")
+    chain = f"[0:v]setpts=(PTS-STARTPTS)/{sc.speed},fps={FPS},{frame}" + "".join("," + f for f in fx) + "[v]"
+    if sc.frame == "globe":
+        graph = (chain + f";[1:v]scale={W}:{H},format=gbrp[bg];"
+                 f"[v]format=gbrp,pad={W}:{H}:0:{GLOBE_Y}:black[vp];"
+                 f"[bg][vp]blend=all_mode=lighten,format=yuv420p[base]")
+    else:
+        graph = chain.replace("[v]", ",format=yuv420p[base]")
+    extra = []
+    if card is not None:                       # the scene's headline, popped in at its start
+        extra = ["-loop", "1", "-t", f"{D}", "-i", str(card)]
+        graph += ";[2:v]format=rgba,fade=in:st=0:d=0.15:alpha=1[c];[base][c]overlay=0:150,format=yuv420p[o]"
+    else:
+        graph = graph.replace("[base]", "[o]")
+    cmd = [ffmpeg(), "-v", "error", "-y", "-ss", f"{sc.src_start}", "-t", f"{src_len}", "-i", str(sc.clip),
+           "-loop", "1", "-t", f"{D}", "-i", str(star), *extra, "-filter_complex", graph, "-map", "[o]",
+           "-t", f"{D}", "-r", str(FPS), "-an", "-c:v", "libx264", "-preset", "fast", "-crf", "16", str(out)]
+    run(cmd)
+    return out
+
+
+def assemble(scenes: list[Scene], voice: Path, music: Path, lines: list[dict], work: Path, out: Path,
+             music_gain_db: float = -9.0) -> Path:
+    work.mkdir(parents=True, exist_ok=True)
+    star = starfield(work / "stars.png")
+    parts = []
+    for i, sc in enumerate(scenes):
+        card = text_card(sc.text, work / f"card{i:02d}.png") if sc.text else None
+        parts.append(render_scene(sc, star, work / f"scene{i:02d}.mp4", card))
+    (work / "list.txt").write_text("".join(f"file '{p.name}'\n" for p in parts), encoding="utf-8")
+    run([ffmpeg(), "-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", "list.txt", "-c", "copy", "joined.mp4"],
+        cwd=work)
+    captions_ass(lines, work / "captions.ass")
+    vid = "[0:v]subtitles=captions.ass:fontsdir=fonts[vout]"
+    fonts = work / "fonts"
+    fonts.mkdir(exist_ok=True)
+    for f in (FONT,):
+        dst = fonts / Path(f).name
+        if not dst.exists():
+            dst.write_bytes(Path(f).read_bytes())
+    total = scenes[-1].end_s
+    aud = (f"[0:a]aresample=48000,pan=stereo|c0=c0|c1=c0,loudnorm=I=-15:TP=-2:LRA=9,asplit=2[v1][vkey];"
+           f"[1:a]aresample=48000,highpass=f=30,volume={music_gain_db}dB[m];"
+           f"[m][vkey]sidechaincompress=threshold=0.03:ratio=6:attack=15:release=350[mduck];"
+           f"[v1][mduck]amix=inputs=2:normalize=0,loudnorm=I=-14:TP=-1.5:LRA=11,atrim=0:{total}[aout]")
+    # three simple passes (one big graph with many looped images and two audio inputs can stall FFmpeg)
+    run([ffmpeg(), "-v", "error", "-y", "-i", "joined.mp4", "-filter_complex", vid, "-map", "[vout]",
+         "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p", "-r", str(FPS), "-an",
+         "-t", f"{total}", "picture.mp4"], cwd=work)
+    run([ffmpeg(), "-v", "error", "-y", "-i", str(voice.resolve()), "-i", str(music.resolve()),
+         "-filter_complex", aud, "-map", "[aout]", "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "sound.m4a"],
+        cwd=work)
+    run([ffmpeg(), "-v", "error", "-y", "-i", "picture.mp4", "-i", "sound.m4a", "-map", "0:v", "-map", "1:a",
+         "-c", "copy", "-movflags", "+faststart", "-t", f"{total}", str(out.resolve())], cwd=work)
+    (work / "edit.json").write_text(json.dumps([{**sc.__dict__, "clip": str(sc.clip)} for sc in scenes], indent=1,
+                                               default=str), encoding="utf-8")
+    return out

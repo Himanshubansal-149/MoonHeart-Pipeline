@@ -390,6 +390,24 @@ def cmd_narrator(a):
     print(f"  audio: {production_dir(s.root, v['based_on']) / 'voice.wav'}")
 
 
+def cmd_footage(a):
+    from .agents.base import Ctx
+    from .team.footage import FootageScout
+    from .team.narrator import production_dir
+    s, db = _ctx()
+    f = FootageScout().run_on(Ctx(s, db, _runner(s)), video_id=a.id, force=a.again)
+    print(f"footage for: {f['title']}  ({f['candidates']} usable clips found)")
+    for sc in f["scenes"]:
+        print(f"  {sc['n']:>2}. {sc['start_s']:>5.2f}-{sc['end_s']:<5.2f}s fit {sc['fit']:>2}/10  "
+              f"{sc['clip'] or '-- none --'}  {sc['title'][:50]}")
+    for g in f["gaps"]:
+        print("  gap:", g)
+    for n in f["notes"]:
+        print("  note:", n)
+    print(f"  credit: {f['description_credit']}")
+    print(f"  details: {production_dir(s.root, f['based_on']) / 'footage.md'}")
+
+
 def cmd_intel(a):
     from pathlib import Path
     from .config import load_settings
@@ -508,6 +526,10 @@ def main(argv=None):
     nr.add_argument("--id", help="voice another remade video instead of the latest")
     nr.add_argument("--again", action="store_true", help="record it again even if it exists")
     nr.set_defaults(f=cmd_narrator)
+    fo = sub.add_parser("footage", help="Footage scout: licensed NASA/ESA footage for every scene, with credits")
+    fo.add_argument("--id", help="another remade video instead of the latest")
+    fo.add_argument("--again", action="store_true", help="search again even if footage was already chosen")
+    fo.set_defaults(f=cmd_footage)
     it = sub.add_parser("intel", help="market scan: scan now, pull the cloud's results, or show them")
     it.add_argument("action", choices=["scan", "pull", "show"])
     it.add_argument("--store", help="folder to keep the data in (default data/intel)")
