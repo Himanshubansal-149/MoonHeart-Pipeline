@@ -41,6 +41,10 @@ class Ctx:
     llm: Runner
 
 
+class GiveUp(AgentFailed):
+    """This item can never succeed (e.g. no footage exists for the topic): do not retry it."""
+
+
 def atomic_write(path: Path, text: str) -> None:
     tmp = path.with_suffix(path.suffix + ".tmp")
     tmp.write_text(text, encoding="utf-8")

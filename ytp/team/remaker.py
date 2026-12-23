@@ -6,6 +6,11 @@ on-screen text, animated visuals with generator prompts, motion, sound, a style 
 Code checks it: scenes cover the Short with no gaps, the hook is fast, lines fit their time, every fact is used
 and its source opens, nothing is copied from the original, and every visual is animated (no real photos).
 Output: data/remakes/<original id>/remake.json + script.md, and data/remakes/latest.json.
+
+Footage mode (the default): before writing, Claude names NASA/ESA searches for the topic, code finds the clips we
+may use (free or CC BY licence, HD, real footage) and Claude sees their thumbnails. It then writes ONLY scenes
+those clips can show, naming the clip for each scene. So no scene is left without footage, and the Footage
+scout simply downloads what the Remaker chose. Too little footage for a topic: give that Short up (GiveUp).
 """
 from __future__ import annotations
 
@@ -16,14 +21,17 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from ..agents.base import SAFETY, AgentFailed, Ctx, LLMAgent, SemanticError, atomic_write
-from ..schemas import RemakeOutput
+from ..agents.base import SAFETY, AgentFailed, Ctx, GiveUp, LLMAgent, SemanticError, atomic_write
+from ..schemas import FootageSearch, RemakeOutput, SceneSearch, TopicSearch
 from ..signals import http
 from . import breakdown as bd
 from . import picker
 
 MIN_S, MAX_S = 12.0, 45.0
 WORDS_PER_S = 3.2
+MENU_MIN = 4          # fewer usable clips than this: the topic cannot be made from footage
+MENU_USES = 2         # one clip for at most this many scenes
+MIN_CLIP_FIT = 6      # a scene must be written for its clip
 BAD_SOURCES = re.compile(r"(^|\.)(youtube\.com|youtu\.be|tiktok\.com|instagram\.com|facebook\.com|x\.com|twitter\.com|"
                          r"reddit\.com|quora\.com|pinterest\.\w+)$", re.I)
 
@@ -47,6 +55,12 @@ class RemakerAgent(LLMAgent):
     tools = ["WebSearch", "WebFetch"]   # read-only: find and open a source for every fact; no shell, no files
     max_turns = 40
 
+    def __init__(self, mode: str = "footage"):
+        if mode not in ("footage", "animated"):
+            raise ValueError(mode)
+        self.mode = mode
+        self._menu: dict[str, dict] = {}
+
     def run_on(self, ctx: Ctx, video_id: str | None = None, force: bool = False,
                now: datetime | None = None) -> dict:
         now = now or datetime.now(timezone.utc)
@@ -65,19 +79,64 @@ class RemakerAgent(LLMAgent):
                 "owner_reference_shorts (the style the owner wants)": picker.references(root),
                 "length": f"{MIN_S:g} to {MAX_S:g} seconds; aim for {b['remake']['target_seconds']} s"}
         brief = (root / "agents" / "remaker.md").read_text(encoding="utf-8")
-        prompt = "\n\n".join([SAFETY, "YOUR BRIEF:\n" + brief,
+        self._trace_dir = d / "trace"
+        images, queries = None, []
+        if self.mode == "footage":
+            menu, thumbs, queries = self.footage_menu(ctx, d, b, brief)
+            self._menu = menu
+            images = [thumbs[k] for k in menu]
+            task["footage_menu (image k is the k-th picture above)"] = [{"image": i + 1, **m} for i, m in
+                                                                        enumerate(menu.values())]
+        mode = ("MODE: footage. Every scene shows one clip from footage_menu: write the story those clips can show."
+                if self.mode == "footage" else "MODE: animated. Every visual is animated or generated.")
+        prompt = "\n\n".join([SAFETY, "YOUR BRIEF:\n" + brief, mode,
                               "TASK INPUT:\n" + json.dumps(task, ensure_ascii=False, indent=1),
                               self.output_contract()])
-        self._trace_dir = d / "trace"
-        out, _, _ = self.ask(ctx, prompt, RemakeOutput, self.check_remake)
-        result = {"at": now.strftime("%Y-%m-%dT%H:%M:%SZ"), "seconds": out.scenes[-1].end_s,
+        out, _, _ = self.ask(ctx, prompt, RemakeOutput, self.check_remake, images=images)
+        result = {"at": now.strftime("%Y-%m-%dT%H:%M:%SZ"), "seconds": out.scenes[-1].end_s, "mode": self.mode,
                   "original": b["video"], **out.model_dump(mode="json", exclude={"self_check"})}
+        if self.mode == "footage":
+            result["footage_queries"] = queries
         d.mkdir(parents=True, exist_ok=True)
         text = json.dumps(result, indent=2, ensure_ascii=False)
         atomic_write(d / "remake.json", text)
         atomic_write(d / "script.md", script_md(result))
         atomic_write(remakes_dir(root) / "latest.json", text)
         return result
+
+    # ---------------------------------------------------------------- footage menu
+    def footage_menu(self, ctx: Ctx, d: Path, b: dict, brief: str) -> tuple[dict[str, dict], dict[str, Path], list[str]]:
+        """The clips we may use for this topic, found before a line is written. Saved, so a retry costs nothing."""
+        from ..media import footage as fs
+        from .footage import FootageScout
+        p = d / "menu.json"
+        if p.exists():
+            saved = json.loads(p.read_text(encoding="utf-8"))
+            menu = {c["key"]: c for c in saved["clips"]}
+            return ({k: _menu_entry(fs.Clip(**_clip_fields(c))) for k, c in menu.items()},
+                    {k: Path(c["thumb_file"]) for k, c in menu.items()}, saved["queries"])
+        if http.CACHE_DIR is None:
+            http.CACHE_DIR = ctx.settings.root / "data" / "cache"
+        task = {"short": b["video"]["title"], "summary": b["summary"], "remake_advice": b["remake"],
+                "what_it_shows": [s["what_happens"] for s in b["segments"]]}
+        prompt = "\n\n".join([SAFETY, "YOUR BRIEF:\n" + brief,
+                              "STEP 1: before writing, name the searches that find real NASA and ESA footage for "
+                              "this topic (planets, the Sun, Earth from space, galaxies, simulations...). The "
+                              "story will be written around what they find.",
+                              "TASK INPUT:\n" + json.dumps(task, ensure_ascii=False, indent=1),
+                              self.output_contract(TopicSearch)])
+        q, _, _ = self.ask(ctx, prompt, TopicSearch, _check_queries, tools=[], max_turns=3)
+        scout = FootageScout()
+        pool, _ = scout._candidates(FootageSearch(scenes=[SceneSearch(n=i + 1, need=f"footage of {x}", queries=[x])
+                                                          for i, x in enumerate(q.queries)]), d / "thumbs")
+        if len(pool) < MENU_MIN:
+            raise GiveUp(f"remaker: only {len(pool)} usable NASA/ESA clips exist for this topic "
+                         f"(searched: {', '.join(q.queries)}); a footage Short needs at least {MENU_MIN}")
+        d.mkdir(parents=True, exist_ok=True)
+        atomic_write(p, json.dumps({"queries": q.queries, "clips": [
+            {**fs.as_dict(c), "thumb_file": scout._thumbs[k].as_posix()} for k, c in pool.items()]},
+            indent=1, ensure_ascii=False))
+        return {k: _menu_entry(c) for k, c in pool.items()}, dict(scout._thumbs), q.queries
 
     @staticmethod
     def _breakdown(root: Path, video_id: str | None) -> dict:
@@ -161,18 +220,62 @@ class RemakerAgent(LLMAgent):
             problems.append(f"these words are copied from the original; write your own: {copied[:3]}")
         if _words(out.title) == _words(b["video"]["title"]):
             problems.append("the title must be our own, not the original's")
-        visual = [out.style.look, *out.style.recurring,
-                  *(t for s in sc for t in (s.visual, s.image_prompt, s.motion))]
-        bad = sorted({m.group(0) for t in visual for m in bd.NOT_ANIMATED.finditer(t)
-                      if not bd._negated(t, m.start())})
-        if bad:
-            problems.append(f"visuals must be animated or generated only; remove {bad}")
+        if self.mode == "footage":
+            problems += self._check_clips(sc)
+        else:
+            visual = [out.style.look, *out.style.recurring,
+                      *(t for s in sc for t in (s.visual, s.image_prompt, s.motion))]
+            bad = sorted({m.group(0) for t in visual for m in bd.NOT_ANIMATED.finditer(t)
+                          if not bd._negated(t, m.start())})
+            if bad:
+                problems.append(f"visuals must be animated or generated only; remove {bad}")
+            short = [s.n for s in sc if len(s.image_prompt) < 20]
+            if short:
+                problems.append(f"scenes {short} need an image_prompt a generator can use (20+ characters)")
         if out.music.source == "licensed_from_original" and b["music"]["reuse"] != "yes_licence_shown":
             problems.append("the original's music has no free licence; use royalty_free_library")
         if problems:
             raise SemanticError("; ".join(problems))
         out.scenes = sc
         return out
+
+
+    def _check_clips(self, sc) -> list[str]:
+        problems, uses = [], {}
+        for s in sc:
+            if s.clip not in self._menu:
+                problems.append(f"scene {s.n}: clip must be a key from footage_menu (got {s.clip!r})")
+                continue
+            uses[s.clip] = uses.get(s.clip, 0) + 1
+            if s.backup_clip is not None and (s.backup_clip not in self._menu or s.backup_clip == s.clip):
+                problems.append(f"scene {s.n}: backup_clip must be a different footage_menu key, or null")
+            if s.framing is None:
+                problems.append(f"scene {s.n}: give framing (globe or fill)")
+            if (s.clip_fit or 0) < MIN_CLIP_FIT:
+                problems.append(f"scene {s.n}: clip_fit is {s.clip_fit}; write a line this clip really shows "
+                                f"(fit {MIN_CLIP_FIT}+), or pick a better clip")
+        over = sorted(k for k, n in uses.items() if n > MENU_USES)
+        if over:
+            problems.append(f"use one clip for at most {MENU_USES} scenes: {over}")
+        return problems
+
+
+def _check_queries(out: TopicSearch) -> TopicSearch:
+    bad = [q for q in out.queries if not 1 <= len(q.split()) <= 6]
+    if bad:
+        raise SemanticError(f"searches must be 2 to 5 plain words: {bad}")
+    return out
+
+
+def _clip_fields(c: dict) -> dict:
+    from dataclasses import fields
+    from ..media import footage as fs
+    names = {f.name for f in fields(fs.Clip)}
+    return {k: v for k, v in c.items() if k in names}
+
+
+def _menu_entry(c) -> dict:
+    return c.brief()
 
 
 def script_md(r: dict) -> str:
@@ -198,8 +301,12 @@ def script_md(r: dict) -> str:
         if s["on_screen_text"]:
             lines.append(f"- On screen: **{s['on_screen_text']}**")
         lines += [f"- Visual: {s['visual']}", f"- Motion: {s['motion']}",
-                  f"- Sound: {s['sfx'] or '-'} · music: {s['music_cue']}",
-                  f"- Image prompt: `{s['image_prompt']}`"]
+                  f"- Sound: {s['sfx'] or '-'} · music: {s['music_cue']}"]
+        if s.get("clip"):
+            lines.append(f"- Footage: `{s['clip']}` ({s.get('framing')}, from the {s.get('clip_start') or 'start'}, "
+                         f"fit {s.get('clip_fit')}/10)")
+        if s.get("image_prompt"):
+            lines.append(f"- Image prompt: `{s['image_prompt']}`")
         for i in s["fact_ids"]:
             lines.append(f"- Fact: {facts[i]['statement']} ([{facts[i]['source_name']}]({facts[i]['source_url']}))")
         lines.append("")

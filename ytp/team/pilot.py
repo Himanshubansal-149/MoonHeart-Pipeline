@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Callable
 
 from .. import autopilot as ap
-from ..agents.base import AgentFailed, Ctx, atomic_write
+from ..agents.base import AgentFailed, Ctx, GiveUp, atomic_write
 from ..config import Settings
 from ..db import DB
 from ..llm import TransientLLMError, UsageLimitReached
@@ -191,11 +191,12 @@ class Pilot:
                     run["tries"] += 1
                     why = f"{type(e).__name__}: {str(e)[:300]}"
                     run["log"].append({"at": _iso(self.now), "step": name, "error": why})
-                    if run["tries"] >= MAX_TRIES:
+                    if run["tries"] >= MAX_TRIES or isinstance(e, GiveUp):
                         run.update(status="failed", failed_at=name, ended=_iso(self.now))
                         st["runs"].append(run)
                         st["current"] = run = None
-                        say(f"{NAMES[name]} failed {MAX_TRIES} times; this Short is given up: {why}")
+                        say(f"{NAMES[name]}: this Short is given up "
+                            f"({'it cannot work' if isinstance(e, GiveUp) else f'failed {MAX_TRIES} times'}): {why}")
                     else:
                         say(f"{NAMES[name]} failed (try {run['tries']} of {MAX_TRIES}), retrying next hour: {why}")
                     break

@@ -309,7 +309,7 @@ def test_remaker_checks_and_saves(broken_down, db, monkeypatch):
                {"id": "f2", "statement": "The Moon is 384,400 km away", "source_url": "https://example.org/gone",
                 "source_name": "Example", "quote": "384,400 km from Earth"}])
     r = FakeRunner([bad, remake_answer(best)])
-    out = remaker.RemakerAgent().run_on(Ctx(settings, db, r), now=NOW)
+    out = remaker.RemakerAgent(mode="animated").run_on(Ctx(settings, db, r), now=NOW)
     fix = r.calls[1]["prompt"]
     for words in ("no gap", "must be 12 to 45 s", "must be the hook", "cannot be said well", "emphasis words",
                   "not in `facts`", "not used by any scene", "not a fact source", "does not open",
@@ -323,14 +323,14 @@ def test_remaker_checks_and_saves(broken_down, db, monkeypatch):
     assert "What if Earth lost its oceans tonight?" in md and "science.nasa.gov" in md
     assert remaker.latest(settings.root)["based_on"] == best
     again = FakeRunner([])
-    assert remaker.RemakerAgent().run_on(Ctx(settings, db, again))["at"] == out["at"] and again.calls == []
+    assert remaker.RemakerAgent(mode="animated").run_on(Ctx(settings, db, again))["at"] == out["at"] and again.calls == []
 
 
 def test_remaker_needs_a_breakdown(settings, db):
     from ytp.agents.base import AgentFailed
     from ytp.team import remaker
     with pytest.raises(AgentFailed, match="Breakdown has not"):
-        remaker.RemakerAgent().run_on(Ctx(settings, db, FakeRunner([])))
+        remaker.RemakerAgent(mode="animated").run_on(Ctx(settings, db, FakeRunner([])))
 
 
 # ---------------------------------------------------------------- narrator
@@ -356,7 +356,7 @@ def remade(broken_down, db, monkeypatch):
     from ytp.team import remaker
     settings, best = broken_down
     monkeypatch.setattr(http, "check_url", lambda u, timeout=12: "ok")
-    remaker.RemakerAgent().run_on(Ctx(settings, db, FakeRunner([remake_answer(best)])), now=NOW)
+    remaker.RemakerAgent(mode="animated").run_on(Ctx(settings, db, FakeRunner([remake_answer(best)])), now=NOW)
     (settings.root / "brand").mkdir(exist_ok=True)
     import shutil
     shutil.copy(pathlib.Path(__file__).resolve().parents[1] / "brand" / "voices.json", settings.root / "brand")
@@ -1013,3 +1013,63 @@ def test_publisher_api_upload_is_dry_run_and_locked_until_audit(packaged):
     assert sent["calls"][1]["snippet"]["topLevelComment"]["snippet"]["textOriginal"] == "Which piece of Earth would you keep?"
     with pytest.raises(AgentFailed, match="already published"):
         pub.upload(live=True, service=Svc())
+
+
+# ---------------------------------------------------------------- footage-aware remaker
+def _patch_web(monkeypatch, tmp_path, search=None):
+    from ytp.team import footage
+    s, fetch, thumb, download, downloads = _fake_web(tmp_path)
+    for name, fn in (("search", search or s), ("fetch", fetch), ("thumb", thumb), ("download", download),
+                     ("fits", lambda c: c)):
+        monkeypatch.setattr(footage.FootageScout, name, staticmethod(fn))
+    return downloads
+
+
+def footage_scenes(**over):
+    clip = lambda n, key, backup=None, fit=8: {"clip": key, "backup_clip": backup, "framing": "globe",
+                                               "clip_start": "start", "clip_fit": fit}
+    base = remake_answer("x")["scenes"]
+    keys = over.get("keys", [("esahubble_v0", "esahubble_v3"), ("esahubble_v1", None), ("esahubble_v2", None)])
+    return [{**s, "image_prompt": "", **clip(s["n"], *k)} for s, k in zip(base, keys)]
+
+
+def test_remaker_writes_around_the_footage_it_found(broken_down, db, monkeypatch, tmp_path):
+    from ytp.team import footage, remaker
+    settings, best = broken_down
+    monkeypatch.setattr(http, "check_url", lambda u, timeout=12: "ok")
+    downloads = _patch_web(monkeypatch, tmp_path)
+    queries = {"queries": ["earth from space", "ocean currents", "sun corona", "night lights"]}
+    bad = remake_answer(best, scenes=footage_scenes(keys=[("svs123", None), ("esahubble_v1", "esahubble_v1"),
+                                                          ("esahubble_v1", None, 3)]))
+    good = remake_answer(best, scenes=footage_scenes())
+    r = FakeRunner([queries, bad, good])
+    out = remaker.RemakerAgent().run_on(Ctx(settings, db, r), now=NOW)
+    assert r.calls[0]["tools"] == [] and r.calls[0]["images"] is None          # 1. searches, no web tools
+    assert len(r.calls[1]["images"]) == 5 and r.calls[1]["tools"] == ["WebSearch", "WebFetch"]
+    assert "MODE: footage" in r.calls[1]["prompt"] and "esahubble_v4" in r.calls[1]["prompt"]
+    fix = r.calls[2]["prompt"]
+    for words in ("must be a key from footage_menu", "backup_clip must be a different", "clip_fit is 3"):
+        assert words in fix, words
+    assert out["mode"] == "footage" and out["footage_queries"] == queries["queries"]
+    d = settings.root / "data" / "remakes" / best
+    assert (d / "menu.json").exists() and "Footage: `esahubble_v1`" in (d / "script.md").read_text("utf-8")
+    # the Footage scout downloads what the Remaker chose: no Claude call, no new search
+    f = footage.FootageScout().run_on(Ctx(settings, db, FakeRunner([])), now=NOW)
+    assert f["chosen_by"] == "remaker"
+    assert [s["clip"] for s in f["scenes"]] == ["esahubble_v3", "esahubble_v1", "esahubble_v2"]   # v0 failed
+    assert downloads[:2] == ["esahubble_v0", "esahubble_v3"] and f["description_credit"].startswith("Visuals: ESA")
+    # a re-run (e.g. after a usage limit) reuses the saved menu: no new search call
+    again = FakeRunner([good])
+    remaker.RemakerAgent().run_on(Ctx(settings, db, again), force=True, now=NOW)
+    assert len(again.calls) == 1 and len(again.calls[0]["images"]) == 5
+
+
+def test_a_topic_without_footage_is_given_up(broken_down, db, monkeypatch, tmp_path):
+    from ytp.agents.base import GiveUp
+    from ytp.team import remaker
+    settings, best = broken_down
+    _patch_web(monkeypatch, tmp_path, search=lambda q: [])
+    r = FakeRunner([{"queries": ["trees on mars", "forest on mars", "mars trees", "alien trees"]}])
+    with pytest.raises(GiveUp, match="only 0 usable"):
+        remaker.RemakerAgent().run_on(Ctx(settings, db, r), now=NOW)
+    assert len(r.calls) == 1                       # never wrote a script it could not show

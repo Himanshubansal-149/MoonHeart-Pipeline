@@ -5,6 +5,7 @@
    keeps only clips we may use: free or CC BY 4.0 licence, no copyright holder in the credits, a real HD file,
    not a presented episode.
 3. Claude sees the candidates' thumbnails and picks the best clip (and a backup) for every scene.
+When the Remaker already wrote the Short around footage (footage mode), steps 1-3 are skipped: its clips are used.
 4. Code downloads the picks once into data/footage/, records each licence in data/footage/licences.json, and
    writes data/production/<original id>/footage.json + footage.md with the credits for the description.
 """
@@ -19,7 +20,7 @@ from pathlib import Path
 
 from ..agents.base import SAFETY, AgentFailed, Ctx, LLMAgent, SemanticError, atomic_write
 from ..media import footage as fs
-from ..schemas import FootagePicks, FootageSearch
+from ..schemas import FootagePick, FootagePicks, FootageSearch, SceneSearch
 from ..signals import http
 from . import narrator, remaker
 
@@ -84,6 +85,12 @@ class FootageScout(LLMAgent):
             return json.loads((d / "footage.json").read_text(encoding="utf-8"))
         self._trace_dir = d / "trace"
         scenes = self._scenes(root, r)
+        if r.get("mode") == "footage":
+            result = self._planned(root, vid, r, scenes, now)
+            d.mkdir(parents=True, exist_ok=True)
+            atomic_write(d / "footage.json", json.dumps(result, indent=2, ensure_ascii=False))
+            atomic_write(d / "footage.md", footage_md(result))
+            return result
         brief = (root / "agents" / "footage.md").read_text(encoding="utf-8")
         base = [SAFETY, "YOUR BRIEF:\n" + brief]
 
@@ -141,6 +148,27 @@ class FootageScout(LLMAgent):
             a, b = times.get(s["n"], (s["start_s"], s["end_s"]))
             out.append({"n": s["n"], "start_s": a, "end_s": b, "seconds": round(b - a, 2), "beat": s["beat"],
                         "narration": s["narration"], "on_screen_text": s["on_screen_text"], "visual": s["visual"]})
+        return out
+
+    def _planned(self, root: Path, vid: str, r: dict, scenes: list[dict], now: datetime) -> dict:
+        """The Remaker chose a clip for every scene from its footage menu: download those, no Claude call."""
+        p = remaker.remakes_dir(root) / vid / "menu.json"
+        if not p.exists():
+            raise AgentFailed(f"footage: the Remaker's footage menu for {vid} is missing; run the Remaker again")
+        menu = json.loads(p.read_text(encoding="utf-8"))
+        self._pool = {c["key"]: fs.Clip(**remaker._clip_fields(c)) for c in menu["clips"]}
+        plan = {s["n"]: s for s in r["scenes"]}
+        missing = [n for n, s in plan.items() if s.get("clip") not in self._pool]
+        if missing:
+            raise AgentFailed(f"footage: scenes {missing} name no clip from the Remaker's menu")
+        picks = FootagePicks(picks=[FootagePick(
+            n=n, clip=s["clip"], backup=s.get("backup_clip") if s.get("backup_clip") in self._pool else None,
+            framing=s.get("framing") or "fill", start=s.get("clip_start") or "start", fit=s.get("clip_fit") or 6,
+            why=("written for this clip: " + s["visual"])[:300]) for n, s in sorted(plan.items())])
+        q = FootageSearch(scenes=[SceneSearch(n=n, need=s["visual"][:200], queries=menu["queries"][:3])
+                                  for n, s in sorted(plan.items())])
+        out = self._fetch_picks(root, vid, r, scenes, q, picks, now)
+        out["chosen_by"] = "remaker"
         return out
 
     # ---------------------------------------------------------------- checks

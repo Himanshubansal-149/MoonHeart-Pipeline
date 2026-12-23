@@ -517,12 +517,19 @@ class RemakeScene(Strict):
     narration: str = Field(default="", max_length=260, description="spoken English; empty for a silent beat")
     delivery: Delivery
     on_screen_text: str = Field(default="", max_length=60)
-    visual: str = Field(min_length=15, max_length=400, description="what we see; animated or generated only")
-    image_prompt: str = Field(min_length=20, max_length=600, description="prompt for an image/animation generator, 9:16")
+    visual: str = Field(min_length=15, max_length=400, description="what we see: the footage clip, or the animation")
+    image_prompt: str = Field(default="", max_length=600,
+                              description="animated mode only: prompt for an image/animation generator, 9:16")
     motion: str = Field(min_length=5, max_length=200, description="camera move and animation in the scene")
     sfx: str = Field(default="", max_length=120)
     music_cue: Literal["intro", "build", "hold", "drop", "quiet", "silence", "resolve"]
     fact_ids: list[str] = Field(default_factory=list, max_length=4)
+    clip: str | None = Field(default=None, max_length=80, description="footage mode: the menu key of the clip shown")
+    backup_clip: str | None = Field(default=None, max_length=80, description="footage mode: another menu key, or null")
+    framing: Literal["globe", "fill"] | None = Field(
+        default=None, description="footage mode. globe: a round object centred on stars; fill: crop to fill the screen")
+    clip_start: Literal["start", "middle", "end"] | None = Field(default=None, description="footage mode: which part of the clip")
+    clip_fit: int | None = Field(default=None, ge=1, le=10, description="footage mode: how well the clip shows the line, 10 perfect")
 
 
 class StyleBible(Strict):
@@ -575,6 +582,11 @@ class RemakeOutput(AgentEnvelope):
     facts: list[SourcedFact] = Field(default_factory=list, max_length=10)
     loops: bool = Field(description="the last scene flows straight back into the first")
     not_copied: list[str] = Field(min_length=1, max_length=6, description="what we deliberately did differently from the original")
+
+
+class TopicSearch(AgentEnvelope):
+    queries: list[str] = Field(min_length=4, max_length=12,
+                               description="2-5 plain words each, as NASA/ESA would title a video on this topic")
 
 
 # ------------------------------------------------------------------ footage scout

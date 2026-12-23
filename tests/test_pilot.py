@@ -78,7 +78,7 @@ def test_errors_retry_then_the_short_is_given_up(settings, db):
     s = Steps({"footage": [AgentFailed("no clips")] * 3})
     for i in range(3):
         e = tick(settings, db, s, now=NOW + timedelta(hours=i))
-    assert "failed 3 times; this Short is given up" in e["did"][-1]
+    assert "this Short is given up (failed 3 times)" in e["did"][-1]
     st = pilot.load_state(settings)
     assert st["current"] is None and st["runs"][0]["status"] == "failed" and st["runs"][0]["failed_at"] == "footage"
     tick(settings, db, s, now=NOW + timedelta(hours=3))         # the next hour starts a fresh Short
@@ -116,3 +116,11 @@ def test_the_hourly_task_runs_the_team(settings, db, monkeypatch):
     monkeypatch.setattr(Pilot, "tick", lambda self: ran.setdefault("did", {"did": ["team ticked"]}))
     cli.main(["autopilot", "tick"])
     assert ran["did"]["did"] == ["team ticked"]
+
+
+def test_a_hopeless_short_is_given_up_at_once(settings, db):
+    from ytp.agents.base import GiveUp
+    ap.save(settings, {"enabled": True})
+    e = tick(settings, db, Steps({"remaker": GiveUp("no footage")}))
+    assert "given up (it cannot work)" in e["did"][-1]
+    assert pilot.load_state(settings)["runs"][0]["failed_at"] == "remaker"
