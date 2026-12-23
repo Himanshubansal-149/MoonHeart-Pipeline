@@ -1119,3 +1119,14 @@ def test_editor_skips_a_clips_own_black_fade_in():
     e.blacks = lambda clip: [(0.0, 0.84), (5.0, 5.5)]
     assert e._skip_black("c.mp4", 0.3, 3.0, 6.0, [], 1) == pytest.approx(0.89)   # fits between the two
     assert e._skip_black("c.mp4", 1.5, 3.0, 6.0, [], 1) == 1.5                    # already clear
+
+
+def test_remaker_never_ends_on_an_unfinished_line(broken_down, db, monkeypatch):
+    from ytp.team import remaker
+    settings, best = broken_down
+    monkeypatch.setattr(http, "check_url", lambda u, timeout=12: "ok")
+    sc = remake_answer(best)["scenes"]
+    sc[-1] = {**sc[-1], "narration": "Sunlight takes about eight minutes to reach the oceans, while..."}
+    r = FakeRunner([remake_answer(best, scenes=sc), remake_answer(best)])
+    remaker.RemakerAgent(mode="animated").run_on(Ctx(settings, db, r), now=NOW)
+    assert "is unfinished" in r.calls[1]["prompt"]

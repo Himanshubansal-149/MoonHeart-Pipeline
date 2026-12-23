@@ -193,6 +193,12 @@ class RemakerAgent(LLMAgent):
                 problems.append(f"scene {s.n}: emphasis words {missing} are not in its narration")
             if len(s.on_screen_text.split()) > 6:
                 problems.append(f"scene {s.n}: on-screen text must be at most 6 words")
+        last = sc[-1].narration.strip() or next((s.narration.strip() for s in reversed(sc) if s.narration.strip()), "")
+        if last and (re.search(r"(\.\.\.|…|,|-|—|:)$", last)
+                     or _words(last)[-1:] in (["while"], ["and"], ["because"], ["but"], ["so"], ["as"], ["when"],
+                                              ["until"], ["or"], ["then"], ["the"], ["a"], ["that"], ["which"])):
+            problems.append(f"the last line '{last}' is unfinished; it sounds like the video cut the voice off. "
+                            "End on a complete sentence: a payoff or a question")
         if total and spoken < 0.8 * total:
             problems.append(f"only {spoken} spoken words in {total:g} s; the voice carries these Shorts, write more")
         ids = [f.id for f in out.facts]

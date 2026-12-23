@@ -43,7 +43,10 @@ music or exact sequence.
      (9:16 vertical, the style bible's look), and the motion (camera move, what animates).
    - Sound: a sound effect where it adds impact, and a music cue (build, drop, quiet...).
    - fact_ids: the facts the scene states.
-4. Make it loop if you can: the last line flows back into the first.
+4. Make it loop if you can, but the last line is ALWAYS a complete sentence that lands on its own: a payoff
+   or a question. Never end on "while...", "and...", "because..." or any half sentence meant to run into the
+   first line: on a first watch it sounds like the video cut the voice off. Loop with the picture (end on the
+   opening shot) or with a last line that makes people want to watch again.
 5. Style bible: one look for the whole Short (palette, typography, recurring elements), so scenes match.
 6. Music: a mood, genre, tempo and energy curve. The source is `royalty_free_library` (our own library),
    unless the Breakdown found a free licence (then `licensed_from_original`).

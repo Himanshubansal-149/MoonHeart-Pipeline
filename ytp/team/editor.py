@@ -90,6 +90,8 @@ class ShortsEditor(LLMAgent):
         for s in v["scenes"]:
             n, clip = s["n"], fs.get(s["n"], {})
             thumb = d / "thumbs" / f"{clip.get('clip')}.jpg"
+            if not thumb.exists():   # footage mode: the Remaker's menu holds the thumbnails
+                thumb = remaker.remakes_dir(root) / vid / "thumbs" / f"{clip.get('clip')}.jpg"
             if clip.get("clip") and thumb.exists():
                 images.append(thumb)
             task_scenes.append({
