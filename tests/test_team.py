@@ -911,3 +911,105 @@ def test_packager_writes_a_checked_package_with_credits(edited, db):
     assert up["snippet"]["categoryId"] == "28" and up["snippet"]["title"] == good["title"]
     assert p["review_verdict"] == "not reviewed" and (d / "package.md").exists()
     assert packager.Packager().run_on(Ctx(settings, db, FakeRunner([])), now=NOW) == p     # same cut: not redone
+
+
+# ---------------------------------------------------------------- publisher
+def test_youtube_links_are_understood():
+    from ytp.team.publisher import youtube_id
+    for link in ("https://www.youtube.com/shorts/T256fMkPZp8", "https://youtu.be/T256fMkPZp8?si=x",
+                 "https://www.youtube.com/watch?v=T256fMkPZp8&t=3", "https://studio.youtube.com/video/T256fMkPZp8/edit",
+                 "T256fMkPZp8"):
+        assert youtube_id(link) == "T256fMkPZp8", link
+    assert youtube_id("https://example.com/nothing") is None
+
+
+@pytest.fixture
+def packaged(edited, db):
+    from ytp.team import packager
+    settings, vid, d = edited
+    good = {"title": "What if Earth lost its oceans tonight? 🌊", "opening": "Under the silver moon, the seas fall silent.",
+            "hashtags": ["#Shorts", "#Space", "#Earth"], "tags": ["earth", "ocean", "space shorts", "planet", "moon"],
+            "pinned_comment": "Which piece of Earth would you keep?", "title_options": ["Earth without oceans", "Seas gone"]}
+    packager.Packager().run_on(Ctx(settings, db, FakeRunner([good])), now=NOW)
+    settings.channel_id = "UCpo6y5fk6I2liMh0IYzeQRg"
+    return settings, vid, d
+
+
+def _review(d, vid, verdict):
+    from ytp.team import editor
+    e = editor.latest(d.parents[2], vid)
+    (d / "review.json").write_text(json.dumps({"based_on": vid, "edit_at": e["at"], "verdict": verdict}), "utf-8")
+
+
+def test_publisher_gates_and_studio_flow(packaged):
+    from ytp.agents.base import AgentFailed
+    from ytp.team.publisher import Publisher, ledger
+    settings, vid, d = packaged
+    _review(d, vid, "fix")
+    pub = Publisher(settings)
+    st = pub.status()
+    assert st["mode"] == "studio" and not st["ready"] and not st["gates"]["approved"] and not st["gates"]["review_ready"]
+    with pytest.raises(AgentFailed, match="review says 'fix'"):
+        pub.approve()
+    with pytest.raises(AgentFailed, match="not approved"):
+        pub.kit()
+    a = pub.approve(anyway=True, now=NOW)                        # the owner watched it and accepts it knowingly
+    assert a["anyway"] and pub.status()["ready"]
+    (d / "short.mp4").write_bytes(b"a different cut")             # anything changed after approval voids it
+    assert not pub.status()["gates"]["approved"]
+    pub.approve(anyway=True, now=NOW)
+    (settings.root / "PAUSE").write_text("")
+    with pytest.raises(AgentFailed, match="PAUSE"):
+        pub.kit()
+    (settings.root / "PAUSE").unlink()
+    k = pub.kit()
+    kit = pathlib.Path(k["folder"])
+    assert (kit / "what-if-earth-lost-its-oceans-tonight.mp4").read_bytes() == b"a different cut"
+    assert "Visuals: NASA SVS." in (kit / "description.txt").read_text("utf-8")
+    assert k["studio"].endswith("/channel/UCpo6y5fk6I2liMh0IYzeQRg/videos/upload?d=ud") and pub.status()["kit"] == k
+    with pytest.raises(AgentFailed, match="another channel"):
+        pub.done("https://youtube.com/shorts/AAAAAAAAAAA", check=lambda y: {"channel_id": "UCother", "privacy": "public"})
+    e = pub.done("https://youtube.com/shorts/BBBBBBBBBBB", now=NOW,
+                 check=lambda y: {"channel_id": "UCpo6y5fk6I2liMh0IYzeQRg", "privacy": "public"})
+    assert e["checked_on_channel"] and e["url"] == "https://www.youtube.com/shorts/BBBBBBBBBBB"
+    assert len(ledger(settings)) == 1 and pub.status()["published"]["youtube_id"] == "BBBBBBBBBBB"
+    with pytest.raises(AgentFailed, match="already published"):          # exactly once
+        pub.done("https://youtube.com/shorts/CCCCCCCCCCC", check=lambda y: None)
+    with pytest.raises(AgentFailed, match="already published"):
+        pub.approve(anyway=True)
+
+
+def test_publisher_api_upload_is_dry_run_and_locked_until_audit(packaged):
+    from ytp.agents.base import AgentFailed
+    from ytp.team.publisher import Publisher, ledger
+    settings, vid, d = packaged
+    _review(d, vid, "ready")
+    pub = Publisher(settings)
+    pub.approve(now=NOW)
+    dry = pub.upload()
+    assert dry["dry_run"] and dry["body"]["status"]["privacyStatus"] == "private" and not ledger(settings)
+    with pytest.raises(AgentFailed, match="unaudited"):
+        pub.upload(live=True)
+    settings.upload_audited = True
+    sent = {}
+
+    class Req:
+        def __init__(self, result): self.result = result
+        def next_chunk(self): return None, self.result
+        def execute(self): return self.result
+
+    class Svc:
+        def videos(self): return self
+        def commentThreads(self): return self
+        def insert(self, part, body, media_body=None):
+            sent.setdefault("calls", []).append(body)
+            return Req({"id": "DDDDDDDDDDD"})
+    import googleapiclient.http as gh
+    import unittest.mock as um
+    with um.patch.object(gh, "MediaFileUpload", lambda *a, **k: "media"):
+        out = pub.upload(live=True, service=Svc(), now=NOW)
+    assert out["youtube_id"] == "DDDDDDDDDDD" and out["how"] == "api" and out["comment"].startswith("posted")
+    assert sent["calls"][0]["snippet"]["categoryId"] == "28" and sent["calls"][0]["status"]["selfDeclaredMadeForKids"] is False
+    assert sent["calls"][1]["snippet"]["topLevelComment"]["snippet"]["textOriginal"] == "Which piece of Earth would you keep?"
+    with pytest.raises(AgentFailed, match="already published"):
+        pub.upload(live=True, service=Svc())

@@ -482,6 +482,42 @@ def cmd_packager(a):
     print(f"  copy-ready: {production_dir(s.root, p['based_on']) / 'package.md'}")
 
 
+def cmd_publisher(a):
+    from .agents.base import AgentFailed
+    from .config import load_settings
+    from .team.publisher import Publisher
+    pub = Publisher(load_settings(), a.id)
+    try:
+        if a.action == "approve":
+            x = pub.approve(anyway=a.anyway)
+            print("approved" + (" anyway (the review did not pass)" if x["anyway"] else "") + f" at {x['at']}")
+        elif a.action == "unapprove":
+            pub.unapprove()
+            print("approval removed")
+        elif a.action == "kit":
+            k = pub.kit()
+            print(f"upload kit ready: {k['folder']}")
+            for i, step in enumerate(k["steps"], 1):
+                print(f"  {i}. {step}")
+        elif a.action == "done":
+            if not a.link:
+                sys.exit("give the video link: python -m ytp publisher done <link>")
+            e = pub.done(a.link)
+            print(f"recorded: {e['url']}" + ("" if e["checked_on_channel"] else " (not checked: YouTube not connected)"))
+        elif a.action == "upload":
+            r = pub.upload(live=a.live)
+            print(json.dumps(r, indent=1, ensure_ascii=False))
+        st = pub.status()
+        print(f"\n{st['title'] or st['based_on']}: " + ("READY TO PUBLISH" if st["ready"] else "not ready")
+              + f"  (mode: {st['mode']}, review: {st['review_verdict']})")
+        for k, ok in st["gates"].items():
+            print(f"  {'OK ' if ok else 'NO '} {k.replace('_', ' ')}")
+        if st["published"]:
+            print(f"  published: {st['published']['url']}")
+    except AgentFailed as e:
+        sys.exit(str(e))
+
+
 def cmd_intel(a):
     from pathlib import Path
     from .config import load_settings
@@ -518,7 +554,10 @@ def cmd_youtube(a):
     s, _ = _ctx()
     from .youtube.auth import NeedsLogin, login
     try:
-        if a.action == "login":
+        if a.action == "login-upload":
+            from .team.publisher import login_upload
+            print(login_upload(s), "- token saved in secrets/ (never shown).")
+        elif a.action == "login":
             print(login(s), "- token saved in secrets/ (never shown).")
             print("next: python -m ytp youtube sync   (or the Sync button on the dashboard)")
         else:
@@ -620,12 +659,19 @@ def main(argv=None):
     pg.add_argument("--id", help="another remade video instead of the latest")
     pg.add_argument("--again", action="store_true", help="write it again even if this cut was packaged")
     pg.set_defaults(f=cmd_packager)
+    pb = sub.add_parser("publisher", help="Publisher: approve, make the upload kit, record the upload (or API upload)")
+    pb.add_argument("action", nargs="?", default="status", choices=["status", "approve", "unapprove", "kit", "done", "upload"])
+    pb.add_argument("link", nargs="?", help="for done: the link of the uploaded video")
+    pb.add_argument("--id", help="another remade video instead of the latest")
+    pb.add_argument("--anyway", action="store_true", help="approve even though the review did not pass")
+    pb.add_argument("--live", action="store_true", help="api upload for real (default is a dry run)")
+    pb.set_defaults(f=cmd_publisher)
     it = sub.add_parser("intel", help="market scan: scan now, pull the cloud's results, or show them")
     it.add_argument("action", choices=["scan", "pull", "show"])
     it.add_argument("--store", help="folder to keep the data in (default data/intel)")
     it.set_defaults(f=cmd_intel)
     yt = sub.add_parser("youtube", help="connect to your channel (login) or pull fresh data (sync)")
-    yt.add_argument("action", choices=["login", "sync"]); yt.set_defaults(f=cmd_youtube)
+    yt.add_argument("action", choices=["login", "sync", "login-upload"]); yt.set_defaults(f=cmd_youtube)
     a = p.parse_args(argv)
     try:
         a.f(a)

@@ -53,6 +53,8 @@ TEAM: list[Role] = [
     Role("packager", "packager.md", "writes the title, description, hashtags, tags and pinned comment",
          "the finished Short, its script, credits and the niche's trending tags", "package.json + package.md",
          "publisher needs: the exact upload settings and a description with every credit"),
+    Role("publisher2", "packager.md", "code: publishes an approved Short exactly once (Studio kit, or API after audit)",
+         "the owner's approval + the package", "published.json", "owner: the live link"),
     Role("research", "01-research.md", "finds 10 'how the world works' questions people 13-40 worldwide ask",
          "YouTube market evidence, past picks, earlier suggestions", "topics.json; owner picks one",
          "script needs: one sharp question, the evidence behind it, an honest visual plan"),

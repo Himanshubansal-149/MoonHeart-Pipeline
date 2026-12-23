@@ -24,6 +24,7 @@ class Settings:
     gemini_api_key: str | None = field(default=None, repr=False)
     channel_id: str | None = None
     llm_timeout_s: int = 1200
+    upload_audited: bool = False    # Google audited our API project: API uploads are no longer locked private
     media_dir: Path | None = None   # big files (footage, render work): keep it OUTSIDE OneDrive/Dropbox
     secret_values: list[str] = field(default_factory=list, repr=False)
 
@@ -92,6 +93,7 @@ def load_settings(root: Path | None = None) -> Settings:
         channel_id=env.get("YTP_CHANNEL_ID") or os.environ.get("YTP_CHANNEL_ID") or None,
         gemini_api_key=env.get("GEMINI_API_KEY") or None,
         media_dir=Path(env["YTP_MEDIA_DIR"]) if env.get("YTP_MEDIA_DIR") else None,
+        upload_audited=env.get("YTP_UPLOAD_AUDITED", "") == "1",
     )
     if s.youtube_api_key and s.youtube_api_key not in env.values():
         env["YOUTUBE_API_KEY"] = s.youtube_api_key      # so logs redact it too

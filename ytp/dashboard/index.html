@@ -542,6 +542,7 @@ async function viewRemake(v) {
     ${reviewBlock(d.review, d.busy.reviewer, d.edit)}
     ${fixBlock(d.fixes, d.busy.fixer, d.review)}
     ${packageBlock(d.package, d.busy.packager, d.edit)}
+    ${publishBlock(d.publish)}
     <div class="grid2">
       <div class="card"><h3>Why ours is better</h3><ul>${r.why_better.map(x => `<li>${esc(x)}</li>`).join("")}</ul>
         <h3>Not copied</h3><ul class="small">${r.not_copied.map(x => `<li>${esc(x)}</li>`).join("")}</ul></div>
@@ -563,6 +564,12 @@ async function viewRemake(v) {
   $("#b-remake").onclick = e => doAct(e.target, "remaker/run", null, "Starting…");
   const bn = $("#b-voice");
   if (bn) bn.onclick = e => doAct(e.target, "narrator/run", null, "Starting…");
+  const pa = $("#b-approve"), pany = $("#b-approve-anyway"), pun = $("#b-unapprove"), pk = $("#b-kit"), pd = $("#b-done");
+  if (pa) pa.onclick = e => doAct(e.target, "publisher/approve", {}, "Approving…");
+  if (pany) pany.onclick = e => { if (confirm("The Reviewer did not pass this Short. Approve it anyway?")) doAct(e.target, "publisher/approve", {anyway: true}, "Approving…"); };
+  if (pun) pun.onclick = e => doAct(e.target, "publisher/unapprove", {}, "Removing…");
+  if (pk) pk.onclick = e => doAct(e.target, "publisher/kit", {}, "Preparing…");
+  if (pd) pd.onclick = e => { const link = $("#yt-link").value.trim(); if (link) doAct(e.target, "publisher/done", {link}, "Checking…"); };
   const bpk = $("#b-pack");
   if (bpk) bpk.onclick = e => doAct(e.target, "packager/run", null, "Starting…");
   document.querySelectorAll(".copy-btn").forEach(b => b.onclick = () => {
@@ -576,6 +583,25 @@ async function viewRemake(v) {
   if (be) be.onclick = e => doAct(e.target, "cutter/run", null, "Starting…");
   const bf = $("#b-footage");
   if (bf) bf.onclick = e => doAct(e.target, "footage/run", null, "Starting…");
+}
+
+function publishBlock(st) {
+  if (!st) return "";
+  const g = st.gates, names = {finished_short: "finished Short", packaged: "title and description", review_ready: "review passed",
+    approved: "approved by you", not_published_before: "not published before", not_paused: "pipeline not paused"};
+  const list = Object.entries(g).map(([k, ok]) => `<span class="pill plain">${ok ? "✅" : "⬜"} ${names[k]}</span>`).join(" ");
+  if (st.published) return `<div class="card"><div class="row"><b>🚀 Published</b><a href="${esc(st.published.url)}" target="_blank" rel="noopener">${esc(st.published.url)}</a><span class="small muted">${ago(st.published.at)}${st.published.checked_on_channel ? " · checked on your channel" : ""}</span></div></div>`;
+  let act = "";
+  if (!g.approved) act = g.finished_short && g.packaged
+    ? (g.review_ready ? `<button class="btn" id="b-approve">Approve this Short</button>`
+                      : `<button class="btn small" id="b-approve-anyway">Approve anyway (review did not pass)</button>`)
+    : "";
+  else act = `<button class="btn" id="b-kit">Prepare the upload</button> <button class="btn small" id="b-unapprove">Remove approval</button>`;
+  const k = st.kit && g.approved ? `<h3>Upload in YouTube Studio</h3><p class="small">Files are in <code>${esc(st.kit.folder)}</code> · <a href="${esc(st.kit.studio)}" target="_blank" rel="noopener">Open YouTube Studio</a></p>
+      <ol class="small">${st.kit.steps.map(x => `<li>${esc(x)}</li>`).join("")}</ol>
+      <div class="row"><input id="yt-link" placeholder="Paste the video link here" style="flex:1"><button class="btn" id="b-done">I uploaded it</button></div>` : "";
+  return `<div class="card"><div class="row"><b>🚀 Publisher</b><span class="small muted">mode: ${st.mode === "api" ? "automatic upload" : "YouTube Studio (Google locks API uploads until an audit)"}</span></div>
+    <div class="row" style="margin:8px 0">${list}</div><div class="row">${act}</div>${k}</div>`;
 }
 
 function packageBlock(p, busy, edit) {

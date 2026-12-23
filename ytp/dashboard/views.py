@@ -25,6 +25,7 @@ FRIENDLY = {
     "reviewer": ("Reviewer", "Watches the finished Short and lists what to fix before you see it"),
     "fixer": ("Fixer", "Fixes what the Reviewer found, re-cuts and re-checks until the Short is ready"),
     "packager": ("Packager", "Writes the title, description with credits, hashtags, tags and pinned comment"),
+    "publisher2": ("Publisher", "Publishes a Short you approved, exactly once"),
     "research": ("Researcher", "Finds the 10 best topics using real demand data"),
     "script": ("Writer", "Writes the English script for the topic you pick"),
     "factcheck": ("Fact-checker", "Checks every claim, number and source on its own"),
@@ -36,7 +37,7 @@ FRIENDLY = {
     "publisher": ("Publisher", "Uploads the video privately once you approve it"),
     "analytics": ("Analyst", "Measures each video at 2, 7 and 28 days and teaches the team"),
 }
-PHASE_OF = {"scout": 1, "picker": 1, "breakdown": 1, "remaker": 1, "narrator": 1, "footage": 1, "cutter": 1, "reviewer": 1, "fixer": 1, "packager": 1, "research": 1, "script": 1, "factcheck": 2, "localise": 2, "voice": 2, "visuals": 2, "editor": 2,
+PHASE_OF = {"scout": 1, "picker": 1, "breakdown": 1, "remaker": 1, "narrator": 1, "footage": 1, "cutter": 1, "reviewer": 1, "fixer": 1, "packager": 1, "publisher2": 1, "research": 1, "script": 1, "factcheck": 2, "localise": 2, "voice": 2, "visuals": 2, "editor": 2,
             "qa": 3, "publisher": 3, "analytics": 4}
 STAGES = [("topic", "Finding topics"), ("researched", "Topic chosen"), ("scripted", "Script written"),
           ("checked", "Facts checked"), ("rendered", "Video made"), ("qa_passed", "Quality passed"),
@@ -602,6 +603,36 @@ def team_run(s: Settings, which: str) -> str:
     return TEAM_NOW[which]
 
 
+def publish_status(s: Settings) -> dict | None:
+    from ..team.publisher import Publisher
+    try:
+        return Publisher(s).status()
+    except Exception:  # noqa: BLE001 - nothing to publish yet
+        return None
+
+
+def publish_action(s: Settings, action: str, body: dict) -> dict:
+    """approve / unapprove / kit / done, from the owner's clicks on the dashboard."""
+    from ..agents.base import AgentFailed
+    from ..team.publisher import Publisher
+    pub = Publisher(s)
+    try:
+        if action == "approve":
+            pub.approve(anyway=bool(body.get("anyway")))
+            return {"result": "approved"}
+        if action == "unapprove":
+            pub.unapprove()
+            return {"result": "approval removed"}
+        if action == "kit":
+            return {"result": "upload kit ready", "kit": pub.kit()}
+        if action == "done":
+            e = pub.done(str(body.get("link", "")))
+            return {"result": "recorded: " + e["url"]}
+    except AgentFailed as e:
+        return {"error": str(e).replace("publisher: ", "")}
+    return {"error": "unknown action"}
+
+
 def remake(s: Settings) -> dict:
     from ..team import breakdown, editor, fixer, footage, narrator, packager, remaker, reviewer
     b = breakdown.latest(s.root)
@@ -612,4 +643,5 @@ def remake(s: Settings) -> dict:
             "review": r and reviewer.latest(s.root, r["based_on"]),
             "fixes": r and fixer.latest(s.root, r["based_on"]),
             "package": r and packager.latest(s.root, r["based_on"]),
+            "publish": r and publish_status(s),
             "busy": {k: p.poll() is None for k, p in _team_procs.items()}}

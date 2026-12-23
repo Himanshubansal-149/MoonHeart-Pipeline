@@ -240,6 +240,10 @@ def make_handler(s: Settings):
                              "api/reviewer/run", "api/fixer/run",
                              "api/packager/run"):
                     return self._json({"result": views.team_run(s, route.split("/")[1])})
+                if route in ("api/publisher/approve", "api/publisher/unapprove", "api/publisher/kit",
+                             "api/publisher/done"):
+                    out = views.publish_action(s, route.rsplit("/", 1)[1], body)
+                    return self._json(out, 400 if "error" in out else 200)
                 if route == "api/voice/choose":
                     return self._json({"result": views.voice_choose(s, body)})
                 if route == "api/autopilot":
