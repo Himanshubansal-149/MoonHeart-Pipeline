@@ -302,7 +302,8 @@ def cmd_autopilot(a):
     from . import autopilot as ap
     s, db = _ctx()
     if a.action == "tick":
-        e = ap.tick(s, db)
+        from .team.pilot import Pilot
+        e = Pilot(s, db, _runner(s)).tick()
         for line in e["did"]:
             print(" -", line)
         return
@@ -316,10 +317,19 @@ def cmd_autopilot(a):
             patch["focus"] = a.focus or None
         if a.per_week:
             patch["per_week"] = a.per_week
+        if getattr(a, "max_waiting", None):
+            patch["max_waiting"] = a.max_waiting
         ap.save(s, patch)
     cfg = ap.load(s)
-    print(f"autopilot {'ON' if cfg['enabled'] else 'off'} | focus: {cfg['focus'] or 'any'} | "
-          f"{cfg['per_week']} videos/week | hourly task installed: {ap.installed()}")
+    from .team.pilot import view
+    v = view(s)
+    print(f"autopilot {'ON' if cfg['enabled'] else 'off'} | {cfg['per_week']} Shorts/week "
+          f"({v['started_this_week']} started this week) | at most {cfg['max_waiting']} waiting for you "
+          f"({len(v['waiting'])} now) | hourly task installed: {ap.installed()}")
+    if v["current"]:
+        c = v["current"]
+        print(f"  working on: {c.get('title') or c.get('vid') or 'a new Short'}: step {c['stage'] + 1} of {c['of']} "
+              f"({c['step_name']})")
 
 
 def cmd_scout(a):
@@ -620,7 +630,8 @@ def main(argv=None):
     apx = sub.add_parser("autopilot", help="hourly automation: on/off, tick now, install the hourly task")
     apx.add_argument("action", choices=["on", "off", "tick", "install", "uninstall", "status"])
     apx.add_argument("--focus", help="category to stay in, e.g. space ('' = any)")
-    apx.add_argument("--per-week", type=int, help="new videos per week (1-14)")
+    apx.add_argument("--per-week", type=int, help="new Shorts per week (1-14)")
+    apx.add_argument("--max-waiting", type=int, help="stop starting new Shorts when this many wait for you (1-10)")
     apx.set_defaults(f=cmd_autopilot)
     sc = sub.add_parser("scout", help="Scout: collect trending Shorts and videos in the niche")
     sc.add_argument("--store", help="folder for the data (the cloud schedule uses this)")

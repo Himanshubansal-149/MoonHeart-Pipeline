@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -43,7 +44,14 @@ class Ctx:
 def atomic_write(path: Path, text: str) -> None:
     tmp = path.with_suffix(path.suffix + ".tmp")
     tmp.write_text(text, encoding="utf-8")
-    os.replace(tmp, path)
+    for wait in (0.05, 0.2, 0.5, 1.0, 0):
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:  # Windows: antivirus or the indexer holds the file for a moment
+            if not wait:
+                raise
+            time.sleep(wait)
 
 
 def format_errors(e: Exception) -> str:

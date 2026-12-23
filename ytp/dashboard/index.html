@@ -255,24 +255,30 @@ function autopilotPanel(ap) {
       <button class="btn ${c.enabled ? "ghost" : ""}" id="ap-toggle">${c.enabled ? "Turn off" : "Turn on"}</button>
       <button class="btn ghost" id="ap-tick" ${c.enabled ? "" : "disabled"}>Check now</button></div>
     <div class="row" style="margin-top:10px">
-      <label class="small muted">Focus <select id="ap-focus"><option value="">any category</option>${ap.categories.map(x => `<option value="${x.key}" ${x.key === c.focus ? "selected" : ""}>${esc(x.label)}</option>`).join("")}</select></label>
-      <label class="small muted">New videos per week <select id="ap-week">${[1,2,3,4,5,6,7,10,14].map(n => `<option ${n === c.per_week ? "selected" : ""}>${n}</option>`).join("")}</select></label>
-      <label class="small"><input type="checkbox" id="ap-pick" ${c.auto_pick ? "checked" : ""}> pick the top topic for me</label>
-      <label class="small"><input type="checkbox" id="ap-note" ${c.require_note ? "checked" : ""}> wait for my personal note before writing</label>
+      <label class="small muted">New Shorts per week <select id="ap-week">${[1,2,3,4,5,6,7,10,14].map(n => `<option ${n === c.per_week ? "selected" : ""}>${n}</option>`).join("")}</select></label>
+      <label class="small muted">Pause when this many wait for me <select id="ap-wait">${[1,2,3,4,5].map(n => `<option ${n === c.max_waiting ? "selected" : ""}>${n}</option>`).join("")}</select></label>
     </div>
-    <div class="small muted" style="margin-top:6px">Every hour: refresh market + channel data → start a new video if this week's limit allows (${ap.started_this_week} of ${c.per_week} used) → research in the focus category → pick the top topic → YouTube deep-dive → script → fact-check. Nothing is uploaded without your approval.</div>
+    ${teamProgress(ap.team)}
+    <div class="small muted" style="margin-top:6px">Every hour it moves one Short forward: ${ap.team.steps.join(" → ")} → waits for you. This week: ${ap.team.started_this_week} of ${c.per_week} started; ${ap.team.waiting.length} waiting for your approval. Nothing is published without you.</div>
     ${last ? `<details><summary class="small">Last check ${ago(last.at)}: ${esc(last.did.slice(-1)[0] || "")}</summary>
       ${ap.history.slice(0, 12).map(e => `<div class="msg"><div class="who">${when(e.at)}</div>${e.did.map(d => `<div class="small">• ${esc(d)}</div>`).join("")}</div>`).join("")}</details>` : ""}
   </div>`;
+}
+function teamProgress(t) {
+  const c = t.current;
+  const cur = c ? `<div style="margin-top:10px"><b class="small">Working on: ${esc(c.title || c.original || "a new Short")}</b>
+      <div class="row small" style="gap:4px;margin-top:4px">${t.steps.map((n, i) => `<span class="pill ${i < c.stage ? "good" : i === c.stage ? "work" : "plain"}">${i < c.stage ? "✓ " : ""}${esc(n)}</span>`).join("")}</div>
+      ${c.log.length && c.log[c.log.length - 1].error ? `<div class="small" style="color:#b45309">Last try: ${esc(c.log[c.log.length - 1].error)}</div>` : ""}</div>` : "";
+  const st = {awaiting_approval: "⏳ waiting for you", failed: "✗ given up"};
+  const rec = t.recent.length ? `<div class="small" style="margin-top:8px">${t.recent.map(r => `<div>${st[r.status] || esc(r.status)} · ${esc(r.title || r.original || r.vid || "?")}${r.status === "failed" ? ` <span class="muted">(at ${esc(r.failed_at)})</span>` : r.verdict ? ` <span class="muted">(review: ${esc(r.verdict)})</span>` : ""}</div>`).join("")}</div>` : "";
+  return cur + rec;
 }
 function wireAutopilot(ap) {
   const save = (patch, btn) => doAct(btn || $("#ap-toggle"), "autopilot", patch, "Saving…");
   $("#ap-toggle").onclick = e => save({enabled: !ap.config.enabled}, e.target);
   $("#ap-tick").onclick = e => doAct(e.target, "autopilot/tick", null, "Starting…");
-  $("#ap-focus").onchange = e => save({focus: e.target.value});
   $("#ap-week").onchange = e => save({per_week: +e.target.value});
-  $("#ap-pick").onchange = e => save({auto_pick: e.target.checked});
-  $("#ap-note").onchange = e => save({require_note: e.target.checked});
+  $("#ap-wait").onchange = e => save({max_waiting: +e.target.value});
 }
 
 /* ---------------- Market ---------------- */

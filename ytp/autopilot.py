@@ -23,7 +23,8 @@ from .states import State
 
 log = logging.getLogger("ytp")
 TASK_NAME = "MoonHeart autopilot"
-DEFAULTS = {"enabled": False, "focus": None, "per_week": 2, "auto_pick": True, "require_note": False}
+DEFAULTS = {"enabled": False, "focus": None, "per_week": 2, "auto_pick": True, "require_note": False,
+            "max_waiting": 2}
 
 
 # ---------------------------------------------------------------- settings
@@ -54,6 +55,11 @@ def save(s: Settings, patch: dict) -> dict:
         if not 1 <= n <= 14:
             raise ValueError("videos per week must be 1-14")
         cfg["per_week"] = n
+    if "max_waiting" in patch:
+        n = int(patch["max_waiting"])
+        if not 1 <= n <= 10:
+            raise ValueError("finished Shorts waiting for you must be 1-10")
+        cfg["max_waiting"] = n
     for k in ("auto_pick", "require_note"):
         if k in patch:
             cfg[k] = bool(patch[k])

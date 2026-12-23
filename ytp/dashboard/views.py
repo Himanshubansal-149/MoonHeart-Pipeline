@@ -488,7 +488,9 @@ def autopilot_view(s: Settings, db: DB) -> dict:
         except Exception:
             _installed_cache.update(at=time.time(), value=False)
     lock = s.root / "data" / "autopilot.lock"
+    from ..team import pilot
     return {"config": ap.load(s), "installed": _installed_cache["value"], "running": lock.exists(),
+            "team": pilot.view(s),
             "history": ap.history(s), "started_this_week": ap.started_this_week(db),
             "categories": [{"key": k, "label": v} for k, v in LABELS.items()]}
 
