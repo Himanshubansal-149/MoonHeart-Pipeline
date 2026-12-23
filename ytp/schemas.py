@@ -601,3 +601,23 @@ class FootagePick(Strict):
 class FootagePicks(AgentEnvelope):
     picks: list[FootagePick] = Field(min_length=1, max_length=14)
     gaps: list[str] = Field(default_factory=list, max_length=8, description="scenes nothing fits well, and what would")
+
+
+# ------------------------------------------------------------------ editor
+class SceneEdit(Strict):
+    n: int = Field(ge=1)
+    headline: str = Field(min_length=1, max_length=40, description="big text at the top: 1-5 words, KEY WORDS in capitals, one emoji")
+    move: Literal["push_in", "pull_out", "drift"]
+    look: Literal["natural", "punch", "darken", "drain_colour", "warm", "cool"]
+    enter: Literal["cut", "flash", "fade_in"]
+    exit: Literal["cut", "fade_out", "black_at_word"]
+    black_word: str | None = Field(default=None, max_length=30, description="for black_at_word: the spoken word where the picture cuts to black")
+    music: Literal["full", "filtered", "stop", "quiet", "riser", "silence"]
+    speed: float = Field(ge=0.5, le=4.0, description="1 normal, 2 twice as fast, 0.5 slow motion")
+
+
+class EditPlan(AgentEnvelope):
+    scenes: list[SceneEdit] = Field(min_length=1, max_length=14)
+    loop_back: bool = Field(description="end on the opening shot so the Short loops")
+    bpm: int = Field(ge=110, le=150, description="phonk tempo")
+    idea: str = Field(min_length=10, max_length=300, description="the edit's rhythm in one sentence")

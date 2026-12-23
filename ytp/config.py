@@ -24,6 +24,7 @@ class Settings:
     gemini_api_key: str | None = field(default=None, repr=False)
     channel_id: str | None = None
     llm_timeout_s: int = 1200
+    media_dir: Path | None = None   # big files (footage, render work): keep it OUTSIDE OneDrive/Dropbox
     secret_values: list[str] = field(default_factory=list, repr=False)
 
     # ---- paths
@@ -50,6 +51,11 @@ class Settings:
     @property
     def insights_file(self) -> Path:
         return self.root / "data" / "insights.json"
+
+    @property
+    def media(self) -> Path:
+        """Where footage and render work live (data/ unless YTP_MEDIA_DIR is set)."""
+        return self.media_dir or self.root / "data"
 
     @property
     def intel_dir(self) -> Path:
@@ -85,6 +91,7 @@ def load_settings(root: Path | None = None) -> Settings:
         youtube_api_key=env.get("YOUTUBE_API_KEY") or os.environ.get("YOUTUBE_API_KEY") or None,
         channel_id=env.get("YTP_CHANNEL_ID") or os.environ.get("YTP_CHANNEL_ID") or None,
         gemini_api_key=env.get("GEMINI_API_KEY") or None,
+        media_dir=Path(env["YTP_MEDIA_DIR"]) if env.get("YTP_MEDIA_DIR") else None,
     )
     if s.youtube_api_key and s.youtube_api_key not in env.values():
         env["YOUTUBE_API_KEY"] = s.youtube_api_key      # so logs redact it too

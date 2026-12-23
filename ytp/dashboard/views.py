@@ -21,18 +21,19 @@ FRIENDLY = {
     "remaker": ("Remaker", "Writes our own better Short: script, voice direction and animated scenes"),
     "narrator": ("Narrator", "Records the voice-over with your approved voices, timed word by word"),
     "footage": ("Footage scout", "Finds NASA and ESA footage you may use for every scene, with its credit"),
+    "cutter": ("Editor", "Cuts the finished Short: headlines, moves, music, captions"),
     "research": ("Researcher", "Finds the 10 best topics using real demand data"),
     "script": ("Writer", "Writes the English script for the topic you pick"),
     "factcheck": ("Fact-checker", "Checks every claim, number and source on its own"),
     "localise": ("Translator", "Turns the checked script into natural spoken Hindi"),
     "voice": ("Old narrator (retired)", "The old Kokoro voice-over; replaced by the new Narrator"),
     "visuals": ("Visual designer", "Makes the diagrams, animations and thumbnail"),
-    "editor": ("Video editor", "Puts voice, visuals and captions together into the video"),
+    "editor": ("Old video editor (retired)", "The old explainer renderer; replaced by the new Editor"),
     "qa": ("Quality checker", "Watches the finished video and blocks anything not good enough"),
     "publisher": ("Publisher", "Uploads the video privately once you approve it"),
     "analytics": ("Analyst", "Measures each video at 2, 7 and 28 days and teaches the team"),
 }
-PHASE_OF = {"scout": 1, "picker": 1, "breakdown": 1, "remaker": 1, "narrator": 1, "footage": 1, "research": 1, "script": 1, "factcheck": 2, "localise": 2, "voice": 2, "visuals": 2, "editor": 2,
+PHASE_OF = {"scout": 1, "picker": 1, "breakdown": 1, "remaker": 1, "narrator": 1, "footage": 1, "cutter": 1, "research": 1, "script": 1, "factcheck": 2, "localise": 2, "voice": 2, "visuals": 2, "editor": 2,
             "qa": 3, "publisher": 3, "analytics": 4}
 STAGES = [("topic", "Finding topics"), ("researched", "Topic chosen"), ("scripted", "Script written"),
           ("checked", "Facts checked"), ("rendered", "Video made"), ("qa_passed", "Quality passed"),
@@ -552,7 +553,8 @@ TEAM_NOW = {"scout": "Scout started: about a minute", "picker": "Picker started:
             "breakdown": "Breakdown started: about 3 minutes",
             "remaker": "Remaker started: about 5 to 10 minutes (it checks a source for every fact)",
             "narrator": "Narrator started: about a minute",
-            "footage": "Footage scout started: about 3 to 6 minutes (it downloads the clips)"}
+            "footage": "Footage scout started: about 3 to 6 minutes (it downloads the clips)",
+            "cutter": "Editor started: about 2 to 4 minutes (it renders the Short)"}
 
 
 def shorts(s: Settings) -> dict:
@@ -569,7 +571,7 @@ def shorts(s: Settings) -> dict:
             "busy": {k: p.poll() is None for k, p in _team_procs.items()}}
 
 
-PRODUCTION_FILES = {"voice.wav": "audio/wav"}
+PRODUCTION_FILES = {"voice.wav": "audio/wav", "short.mp4": "video/mp4", "music.wav": "audio/wav"}
 
 
 def production_file(s: Settings, vid: str, name: str):
@@ -595,9 +597,10 @@ def team_run(s: Settings, which: str) -> str:
 
 
 def remake(s: Settings) -> dict:
-    from ..team import breakdown, footage, narrator, remaker
+    from ..team import breakdown, editor, footage, narrator, remaker
     b = breakdown.latest(s.root)
     r = remaker.latest(s.root)
     return {"remake": r, "breakdown": b and b["video"], "voice": r and narrator.latest(s.root, r["based_on"]),
             "footage": r and footage.latest(s.root, r["based_on"]),
+            "edit": r and editor.latest(s.root, r["based_on"]),
             "busy": {k: p.poll() is None for k, p in _team_procs.items()}}

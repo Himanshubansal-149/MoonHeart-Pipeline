@@ -74,6 +74,7 @@ class FootageScout(LLMAgent):
                now: datetime | None = None) -> dict:
         now = now or datetime.now(timezone.utc)
         root = ctx.settings.root
+        self._media = ctx.settings.media
         if http.CACHE_DIR is None:
             http.CACHE_DIR = root / "data" / "cache"
         r = self._remake(root, video_id)
@@ -213,13 +214,14 @@ class FootageScout(LLMAgent):
     def _fetch_picks(self, root: Path, vid: str, r: dict, scenes: list[dict], q: FootageSearch,
                      picks: FootagePicks, now: datetime) -> dict:
         files: dict[str, Path | None] = {}
+        media = self._media
 
         def get(key: str | None) -> Path | None:
             if key is None:
                 return None
             if key not in files:
                 try:
-                    files[key] = self.download(root, self._pool[key])
+                    files[key] = self.download(media, self._pool[key])
                 except (http.HttpError, OSError) as e:
                     files[key] = None
                     notes.append(f"could not download {key}: {e}")
@@ -237,7 +239,7 @@ class FootageScout(LLMAgent):
             c = self._pool[key]
             out_scenes.append({**{k: sc[k] for k in ("n", "start_s", "end_s", "seconds", "narration")},
                                "need": need[sc["n"]], "clip": key if path else None,
-                               "file": str(path.relative_to(root)).replace("\\", "/") if path else None,
+                               "file": path.as_posix() if path else None,
                                "clip_seconds": c.duration_s, "title": c.title, "page": c.page, "source": c.source,
                                "framing": p.framing, "start": p.start, "fit": p.fit, "why": p.why,
                                "backup": p.backup})

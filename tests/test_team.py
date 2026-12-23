@@ -513,9 +513,9 @@ def _fake_web(tmp):
         return out
     downloads = []
 
-    def download(root, clip):
+    def download(media, clip):
         downloads.append(clip.key)
-        p = root / "data" / "footage" / f"{clip.key}.mp4"
+        p = media / "footage" / f"{clip.key}.mp4"
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_bytes(b"video")
         if clip.key == "esahubble_v0":
@@ -573,7 +573,7 @@ def test_footage_download_falls_back_to_a_smaller_file(tmp_path, monkeypatch):
     monkeypatch.setattr(fs, "probe_seconds", lambda p: 12.0)
     out = fs.download(tmp_path, c)
     assert out.read_bytes() == b"video" and tries == [hd, hd] and c.files == [hd] and c.duration_s == 12.0
-    led = json.loads((tmp_path / "data" / "footage" / "licences.json").read_text("utf-8"))
+    led = json.loads((tmp_path / "footage" / "licences.json").read_text("utf-8"))
     assert led["svs1.mp4"]["licence"].startswith("NASA media usage") and "drop the clip's audio" in led["svs1.mp4"]["rules"]
     c2 = fs.Clip("svs2", "svs", "p", "Y", files=["https://evil.example/y.mp4"])
     with pytest.raises(fs.http.HttpError, match="not a NASA/ESA file address"):
@@ -587,3 +587,100 @@ def test_footage_fits_drops_files_too_big_to_download(monkeypatch):
     assert fs.fits(c).files == ["a_1080p30.mp4"] and not c.problem
     d = fs.Clip("svs2", "svs", "p", "Y", files=["b_2160p30.mp4"])
     assert fs.fits(d).problem == "every file is too large"
+
+
+# ---------------------------------------------------------------- editor
+def test_globe_and_fill_boxes():
+    from ytp.media import shorts_edit as se
+    a = np.zeros((270, 480), np.uint8)
+    yy, xx = np.mgrid[:270, :480]
+    a[(yy - 135) ** 2 + (xx - 300) ** 2 < 80 ** 2] = 200          # a planet right of centre
+    x, y, w, h = se.globe_box(a, 3840, 2160)
+    assert w == h and abs((x + w / 2) - 300 * 8) < 40 and abs((y + h / 2) - 135 * 8) < 40
+    assert se.globe_box(np.full((270, 480), 120, np.uint8), 3840, 2160) is None   # no dark background
+    fx, fy, fw, fh = se.fill_box(a, 3840, 2160)
+    assert (fw, fh, fy) == (1214, 2160, 0) and 0 <= fx <= 3840 - 1214 and fx + fw / 2 > 1920   # leans to the planet
+
+
+@pytest.fixture
+def ready_to_edit(remade, tmp_path):
+    settings, best = remade
+    from ytp.team import narrator
+    vid = json.loads((settings.root / "data" / "remakes" / "latest.json").read_text("utf-8"))["based_on"]
+    d = narrator.production_dir(settings.root, vid)
+    d.mkdir(parents=True, exist_ok=True)
+    words = {1: ["What", "if", "Earth", "lost", "its", "oceans", "tonight?"], 2: ["Then", "everything", "goes", "dark."],
+             3: ["Sunlight", "takes", "about", "eight", "minutes.", "Gone."]}
+    times = {1: (0, 3), 2: (3, 12), 3: (12, 20)}
+    lines = []
+    for n, ws in words.items():
+        a, b = times[n]
+        step = (b - a - 0.5) / len(ws)
+        lines.append({"scene": n, "text": " ".join(ws), "start_s": a, "end_s": b,
+                      "words": [{"w": w, "start_s": round(a + i * step, 2), "end_s": round(a + (i + 1) * step, 2)}
+                                for i, w in enumerate(ws)]})
+    (d / "voice.json").write_text(json.dumps({"based_on": vid, "mood": "excitement", "seconds": 20.0, "lines": lines,
+                                              "scenes": [{"n": n, "start_s": a, "end_s": b} for n, (a, b) in times.items()]}),
+                                  "utf-8")
+    (d / "voice.wav").write_bytes(b"RIFF")
+    clips = tmp_path / "media" / "footage"
+    clips.mkdir(parents=True)
+    for k in ("earth", "sun"):
+        (clips / f"{k}.mp4").write_bytes(b"x")
+    fsc = [{"n": 1, "file": (clips / "earth.mp4").as_posix(), "clip": "earth", "title": "Spinning Earth", "fit": 9,
+            "framing": "globe", "start": "middle"},
+           {"n": 2, "file": None, "clip": None, "title": "-", "fit": 3, "framing": "fill", "start": "start"},
+           {"n": 3, "file": (clips / "sun.mp4").as_posix(), "clip": "sun", "title": "The Sun", "fit": 9,
+            "framing": "globe", "start": "start"}]
+    (d / "footage.json").write_text(json.dumps({"scenes": fsc, "description_credit": "Visuals: NASA SVS."}), "utf-8")
+    settings.media_dir = tmp_path / "media"
+    return settings, vid, d
+
+
+def test_editor_plans_cuts_and_renders(ready_to_edit, db, monkeypatch):
+    from ytp.team import editor
+    settings, vid, d = ready_to_edit
+    lengths = {"earth.mp4": 100.0, "sun.mp4": 3.0, "short.mp4": 20.05}
+    monkeypatch.setattr(editor.ShortsEditor, "probe",
+                        staticmethod(lambda p: (1080, 1920, 20.05) if p.name == "short.mp4" else (3840, 2160, lengths[p.name])))
+    disc = np.zeros((270, 480), np.uint8)
+    yy, xx = np.mgrid[:270, :480]
+    disc[(yy - 135) ** 2 + (xx - 240) ** 2 < 90 ** 2] = 200
+    monkeypatch.setattr(editor.ShortsEditor, "frame", staticmethod(lambda clip, at: disc))
+    got = {}
+
+    def assemble(scenes, voice, music, lines, work, out):
+        got.update(scenes=scenes, music=music, work=work)
+        out.write_bytes(b"video")
+        return out
+    monkeypatch.setattr(editor.ShortsEditor, "assemble", staticmethod(assemble))
+    monkeypatch.setattr(editor.ShortsEditor, "measure", staticmethod(lambda p: -14.2))
+    se = lambda n, **kw: {"n": n, "headline": kw.get("h", "No OCEANS 🌊"), "move": "push_in", "look": "natural",
+                          "enter": "flash", "exit": kw.get("exit", "cut"), "black_word": kw.get("bw"),
+                          "music": kw.get("music", "full"), "speed": kw.get("speed", 1.0)}
+    bad = {"scenes": [se(1, music="silence", h="This headline is far too long"), se(2),
+                      se(3, exit="black_at_word", bw="Vanished")], "loop_back": True, "bpm": 132, "idea": "fast then dark"}
+    good = {"scenes": [se(1, speed=2.0), se(2, music="filtered"), se(3, exit="black_at_word", bw="gone", music="quiet")],
+            "loop_back": True, "bpm": 132, "idea": "fast cuts, then the light goes out"}
+    runner = FakeRunner([bad, good])
+    e = editor.ShortsEditor().run_on(Ctx(settings, db, runner), now=NOW)
+    rep = runner.calls[1]["prompt"]
+    assert "at most 5 words" in rep and "black_word" in rep and "cannot be silence" in rep
+    assert runner.calls[0]["tools"] == [] and runner.calls[0]["images"] is None     # no thumbnails in this test
+    cuts = got["scenes"]
+    assert [round(c.start_s, 2) for c in cuts] == [0, 3, 12, 18.7]                 # last 1.3 s loops back to the opening
+    assert cuts[0].frame == "globe" and cuts[0].crop[2] == cuts[0].crop[3] and cuts[0].speed == 2.0
+    assert cuts[1].clip.name == "earth.mp4"                                        # scene 2 had no clip: reuses one
+    assert cuts[2].clip.name == "sun.mp4" and cuts[2].speed == 0.5 and cuts[2].loop   # 3 s clip for a 6.7 s scene
+    assert any("fade=out" in fx for fx in cuts[2].effects)
+    assert cuts[3].clip == cuts[0].clip and cuts[3].src_start == cuts[0].src_start and cuts[3].flash_in
+    secs = e["music"]["sections"]
+    gone = next(w["start_s"] for ln in json.loads((d / "voice.json").read_text("utf-8"))["lines"]
+                for w in ln["words"] if w["w"] == "Gone.")
+    assert [m for _, _, m in secs] == ["full", "filtered", "quiet", "stop", "full"] and secs[2][1] == gone
+    assert got["work"] == settings.media / "work" / vid and (d / "music.wav").exists()
+    assert e["checks"]["loudness_ok"] and e["checks"]["length_matches_voice"] and e["credits"] == "Visuals: NASA SVS."
+    assert any("reuses earth.mp4" in n for n in e["notes"]) and any("loops" in n for n in e["notes"])
+    lib = json.loads((settings.root / "data" / "music" / "library.json").read_text("utf-8"))
+    assert lib[-1]["file"] == f"production/{vid}/music.wav" and lib[-1]["licence"].startswith("our own work")
+    assert editor.ShortsEditor().run_on(Ctx(settings, db, FakeRunner([])), now=NOW) == e   # done: no new calls

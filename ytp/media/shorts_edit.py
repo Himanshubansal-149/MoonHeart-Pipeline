@@ -37,6 +37,7 @@ class Scene:
     effects: list[str] = field(default_factory=list)   # extra FFmpeg filters ({D} = scene seconds)
     flash_in: bool = False                      # white flash on the cut
     text: str = ""
+    loop: bool = False                          # the clip is shorter than the scene: loop it
 
     @property
     def dur(self) -> float:
@@ -145,6 +146,55 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     return path
 
 
+# ---------------------------------------------------------------- measuring clips
+def probe(clip: Path) -> tuple[int, int, float]:
+    """(width, height, seconds) of a video file."""
+    import re
+    p = subprocess.run([ffmpeg(), "-nostdin", "-hide_banner", "-i", str(clip)], capture_output=True, text=True,
+                       encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, timeout=120, creationflags=NO_WINDOW)
+    size = re.search(r"Video:.*?(\d{3,5})x(\d{3,5})", p.stderr)
+    dur = re.search(r"Duration:\s*(\d+):(\d+):([\d.]+)", p.stderr)
+    if not size or not dur:
+        raise RuntimeError(f"cannot read {clip.name}")
+    return int(size.group(1)), int(size.group(2)), int(dur.group(1)) * 3600 + int(dur.group(2)) * 60 + float(dur.group(3))
+
+
+def gray_frame(clip: Path, at: float, width: int = 480) -> np.ndarray:
+    p = subprocess.run([ffmpeg(), "-nostdin", "-v", "error", "-ss", f"{at}", "-i", str(clip), "-frames:v", "1",
+                        "-vf", f"scale={width}:-2,format=gray", "-f", "rawvideo", "-"], capture_output=True,
+                       stdin=subprocess.DEVNULL, timeout=120, creationflags=NO_WINDOW)
+    a = np.frombuffer(p.stdout, np.uint8)
+    if a.size < width * 10:
+        raise RuntimeError(f"cannot read a frame of {clip.name} at {at:g} s")
+    return a.reshape(-1, width)
+
+
+def globe_box(a: np.ndarray, src_w: int, src_h: int, margin: float = 1.15) -> tuple[int, int, int, int] | None:
+    """Square crop around one bright object on a dark background, or None when the frame is not like that."""
+    lit = a > 18
+    share = lit.mean()
+    if not 0.03 < share < 0.6:                     # nothing there, or no dark background around it
+        return None
+    ys, xs = np.nonzero(lit)
+    k = src_w / a.shape[1]
+    x0, x1, y0, y1 = (np.percentile(xs, 1), np.percentile(xs, 99), np.percentile(ys, 1), np.percentile(ys, 99))
+    if (x1 - x0) > 0.97 * a.shape[1] and (y1 - y0) > 0.97 * a.shape[0]:
+        return None                                # bright stuff everywhere: not one object
+    d = int(min(max(x1 - x0, y1 - y0) * k * margin, src_h))
+    cx, cy = (x0 + x1) / 2 * k, (y0 + y1) / 2 * k
+    return (int(np.clip(cx - d / 2, 0, src_w - d)), int(np.clip(cy - d / 2, 0, src_h - d)), d, d)
+
+
+def fill_box(a: np.ndarray, src_w: int, src_h: int) -> tuple[int, int, int, int]:
+    """A 9:16 crop centred on where the picture is brightest (what the eye goes to)."""
+    w = min(src_w, int(round(src_h * 9 / 16)) // 2 * 2)
+    col = a.astype(np.float32).mean(axis=0)
+    k = src_w / a.shape[1]
+    cx = (col * np.arange(col.size)).sum() / max(col.sum(), 1e-6) * k if col.sum() > 0 else src_w / 2
+    cx = 0.6 * cx + 0.4 * src_w / 2                # lean towards the centre: a safe, steady frame
+    return (int(np.clip(cx - w / 2, 0, src_w - w)), 0, w, src_h)
+
+
 # ---------------------------------------------------------------- scenes
 def render_scene(sc: Scene, star: Path, out: Path, card: Path | None = None) -> Path:
     D = sc.dur
@@ -177,7 +227,8 @@ def render_scene(sc: Scene, star: Path, out: Path, card: Path | None = None) -> 
         graph += ";[2:v]format=rgba,fade=in:st=0:d=0.15:alpha=1[c];[base][c]overlay=0:150,format=yuv420p[o]"
     else:
         graph = graph.replace("[base]", "[o]")
-    cmd = [ffmpeg(), "-v", "error", "-y", "-ss", f"{sc.src_start}", "-t", f"{src_len}", "-i", str(sc.clip),
+    looped = ["-stream_loop", "-1"] if sc.loop else []
+    cmd = [ffmpeg(), "-v", "error", "-y", *looped, "-ss", f"{sc.src_start}", "-t", f"{src_len}", "-i", str(sc.clip),
            "-loop", "1", "-t", f"{D}", "-i", str(star), *extra, "-filter_complex", graph, "-map", "[o]",
            "-t", f"{D}", "-r", str(FPS), "-an", "-c:v", "libx264", "-preset", "fast", "-crf", "16", str(out)]
     run(cmd)

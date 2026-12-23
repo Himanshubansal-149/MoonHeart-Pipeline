@@ -408,6 +408,23 @@ def cmd_footage(a):
     print(f"  details: {production_dir(s.root, f['based_on']) / 'footage.md'}")
 
 
+def cmd_cutter(a):
+    from .agents.base import Ctx
+    from .team.editor import ShortsEditor
+    from .team.narrator import production_dir
+    s, db = _ctx()
+    e = ShortsEditor().run_on(Ctx(s, db, _runner(s)), video_id=a.id, force=a.again)
+    c = e["checks"]
+    print(f"edited: {e['title']}  ({c['seconds']:g} s, {c['size']}, {c['lufs']} LUFS, rendered in {e['render_seconds']:g} s)")
+    print(f"  idea: {e['plan']['idea']}")
+    for p in e["plan"]["scenes"]:
+        print(f"  {p['n']:>2}. {p['headline']:<26} {p['move']:<8} {p['look']:<12} {p['enter']:>7} -> {p['exit']:<13} "
+              f"music {p['music']:<8} x{p['speed']:g}")
+    for n in e["notes"]:
+        print("  note:", n)
+    print(f"  video: {production_dir(s.root, e['based_on']) / 'short.mp4'}")
+
+
 def cmd_intel(a):
     from pathlib import Path
     from .config import load_settings
@@ -530,6 +547,10 @@ def main(argv=None):
     fo.add_argument("--id", help="another remade video instead of the latest")
     fo.add_argument("--again", action="store_true", help="search again even if footage was already chosen")
     fo.set_defaults(f=cmd_footage)
+    ct = sub.add_parser("cutter", aliases=["edit"], help="Editor: cut the finished Short from voice, footage and music")
+    ct.add_argument("--id", help="another remade video instead of the latest")
+    ct.add_argument("--again", action="store_true", help="cut it again even if it exists")
+    ct.set_defaults(f=cmd_cutter)
     it = sub.add_parser("intel", help="market scan: scan now, pull the cloud's results, or show them")
     it.add_argument("action", choices=["scan", "pull", "show"])
     it.add_argument("--store", help="folder to keep the data in (default data/intel)")

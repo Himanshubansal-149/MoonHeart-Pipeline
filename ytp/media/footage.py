@@ -252,8 +252,9 @@ def fits(clip: Clip) -> Clip:
     return clip
 
 
-def footage_dir(root: Path) -> Path:
-    return root / "data" / "footage"
+def footage_dir(media: Path) -> Path:
+    """`media` is Settings.media: data/ by default, or YTP_MEDIA_DIR (outside OneDrive)."""
+    return media / "footage"
 
 
 def probe_seconds(path: Path) -> float | None:
@@ -264,9 +265,9 @@ def probe_seconds(path: Path) -> float | None:
     return int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3)) if m else None
 
 
-def download(root: Path, clip: Clip) -> Path:
+def download(media: Path, clip: Clip) -> Path:
     """Download the clip once (largest file under MAX_BYTES), and record its licence in data/footage/licences.json."""
-    d = footage_dir(root)
+    d = footage_dir(media)
     d.mkdir(parents=True, exist_ok=True)
     out = d / f"{clip.key}.mp4"
     if not out.exists():
@@ -295,7 +296,7 @@ def download(root: Path, clip: Clip) -> Path:
             raise http.HttpError(None, clip.files[0] if clip.files else clip.page,
                                  "; ".join(dict.fromkeys(problems)) or "no file")
     clip.duration_s = probe_seconds(out) or clip.duration_s
-    record(root, clip, out)
+    record(media, clip, out)
     return out
 
 
@@ -315,8 +316,8 @@ def _get_file(url: str, out: Path) -> None:
         tmp.unlink(missing_ok=True)
 
 
-def record(root: Path, clip: Clip, path: Path) -> None:
-    p = footage_dir(root) / "licences.json"
+def record(media: Path, clip: Clip, path: Path) -> None:
+    p = footage_dir(media) / "licences.json"
     try:
         led = json.loads(p.read_text(encoding="utf-8"))
     except (OSError, ValueError):
