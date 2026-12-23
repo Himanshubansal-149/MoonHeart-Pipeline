@@ -22,6 +22,7 @@ FRIENDLY = {
     "narrator": ("Narrator", "Records the voice-over with your approved voices, timed word by word"),
     "footage": ("Footage scout", "Finds NASA and ESA footage you may use for every scene, with its credit"),
     "cutter": ("Editor", "Cuts the finished Short: headlines, moves, music, captions"),
+    "reviewer": ("Reviewer", "Watches the finished Short and lists what to fix before you see it"),
     "research": ("Researcher", "Finds the 10 best topics using real demand data"),
     "script": ("Writer", "Writes the English script for the topic you pick"),
     "factcheck": ("Fact-checker", "Checks every claim, number and source on its own"),
@@ -33,7 +34,7 @@ FRIENDLY = {
     "publisher": ("Publisher", "Uploads the video privately once you approve it"),
     "analytics": ("Analyst", "Measures each video at 2, 7 and 28 days and teaches the team"),
 }
-PHASE_OF = {"scout": 1, "picker": 1, "breakdown": 1, "remaker": 1, "narrator": 1, "footage": 1, "cutter": 1, "research": 1, "script": 1, "factcheck": 2, "localise": 2, "voice": 2, "visuals": 2, "editor": 2,
+PHASE_OF = {"scout": 1, "picker": 1, "breakdown": 1, "remaker": 1, "narrator": 1, "footage": 1, "cutter": 1, "reviewer": 1, "research": 1, "script": 1, "factcheck": 2, "localise": 2, "voice": 2, "visuals": 2, "editor": 2,
             "qa": 3, "publisher": 3, "analytics": 4}
 STAGES = [("topic", "Finding topics"), ("researched", "Topic chosen"), ("scripted", "Script written"),
           ("checked", "Facts checked"), ("rendered", "Video made"), ("qa_passed", "Quality passed"),
@@ -554,7 +555,8 @@ TEAM_NOW = {"scout": "Scout started: about a minute", "picker": "Picker started:
             "remaker": "Remaker started: about 5 to 10 minutes (it checks a source for every fact)",
             "narrator": "Narrator started: about a minute",
             "footage": "Footage scout started: about 3 to 6 minutes (it downloads the clips)",
-            "cutter": "Editor started: about 2 to 4 minutes (it renders the Short)"}
+            "cutter": "Editor started: about 2 to 4 minutes (it renders the Short)",
+            "reviewer": "Reviewer started: about 2 minutes"}
 
 
 def shorts(s: Settings) -> dict:
@@ -597,10 +599,11 @@ def team_run(s: Settings, which: str) -> str:
 
 
 def remake(s: Settings) -> dict:
-    from ..team import breakdown, editor, footage, narrator, remaker
+    from ..team import breakdown, editor, footage, narrator, remaker, reviewer
     b = breakdown.latest(s.root)
     r = remaker.latest(s.root)
     return {"remake": r, "breakdown": b and b["video"], "voice": r and narrator.latest(s.root, r["based_on"]),
             "footage": r and footage.latest(s.root, r["based_on"]),
             "edit": r and editor.latest(s.root, r["based_on"]),
+            "review": r and reviewer.latest(s.root, r["based_on"]),
             "busy": {k: p.poll() is None for k, p in _team_procs.items()}}

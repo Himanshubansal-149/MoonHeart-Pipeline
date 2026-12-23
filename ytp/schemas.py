@@ -621,3 +621,39 @@ class EditPlan(AgentEnvelope):
     loop_back: bool = Field(description="end on the opening shot so the Short loops")
     bpm: int = Field(ge=110, le=150, description="phonk tempo")
     idea: str = Field(min_length=10, max_length=300, description="the edit's rhythm in one sentence")
+
+
+# ------------------------------------------------------------------ reviewer
+class FrameIssue(Strict):
+    frame: int = Field(ge=1, description="the frame number it is seen in")
+    kind: Literal["baked_text", "off_topic", "hard_to_read", "framing", "dull", "glitch", "other"]
+    severity: Literal["low", "medium", "high"]
+    what: str = Field(min_length=10, max_length=300)
+    fix: Literal["replace_clip", "crop_edge", "change_headline", "change_look", "none"]
+    search: str | None = Field(default=None, max_length=60, description="replace_clip: 2-5 words to search NASA/ESA for")
+    edge: Literal["top", "bottom", "left", "right"] | None = Field(default=None, description="crop_edge: which edge holds the problem")
+    new_headline: str | None = Field(default=None, max_length=40, description="change_headline: the better headline")
+
+
+class SceneReview(Strict):
+    n: int = Field(ge=1)
+    score: int = Field(ge=1, le=10)
+    matches_line: bool = Field(description="the picture shows what the voice is saying")
+    issues: list[FrameIssue] = Field(default_factory=list, max_length=5)
+
+
+class ReviewScores(Strict):
+    hook: int = Field(ge=1, le=10)
+    visuals: int = Field(ge=1, le=10)
+    story: int = Field(ge=1, le=10)
+    text_and_captions: int = Field(ge=1, le=10)
+    pacing: int = Field(ge=1, le=10)
+
+
+class ReviewOutput(AgentEnvelope):
+    scenes: list[SceneReview] = Field(min_length=1, max_length=14)
+    scores: ReviewScores
+    verdict: Literal["ready", "fix", "redo"]
+    summary: str = Field(min_length=20, max_length=500)
+    best_moment: str = Field(min_length=5, max_length=200)
+    top_fixes: list[str] = Field(default_factory=list, max_length=5)

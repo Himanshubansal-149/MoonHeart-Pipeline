@@ -539,6 +539,7 @@ async function viewRemake(v) {
     ${voiceBlock(d.voice, d.busy.narrator)}
     ${footageBlock(d.footage, d.busy.footage)}
     ${editBlock(d.edit, d.busy.cutter, d.voice && d.footage)}
+    ${reviewBlock(d.review, d.busy.reviewer, d.edit)}
     <div class="grid2">
       <div class="card"><h3>Why ours is better</h3><ul>${r.why_better.map(x => `<li>${esc(x)}</li>`).join("")}</ul>
         <h3>Not copied</h3><ul class="small">${r.not_copied.map(x => `<li>${esc(x)}</li>`).join("")}</ul></div>
@@ -560,10 +561,25 @@ async function viewRemake(v) {
   $("#b-remake").onclick = e => doAct(e.target, "remaker/run", null, "Starting…");
   const bn = $("#b-voice");
   if (bn) bn.onclick = e => doAct(e.target, "narrator/run", null, "Starting…");
+  const brv = $("#b-review");
+  if (brv) brv.onclick = e => doAct(e.target, "reviewer/run", null, "Starting…");
   const be = $("#b-edit");
   if (be) be.onclick = e => doAct(e.target, "cutter/run", null, "Starting…");
   const bf = $("#b-footage");
   if (bf) bf.onclick = e => doAct(e.target, "footage/run", null, "Starting…");
+}
+
+function reviewBlock(r, busy, edit) {
+  const btn = label => `<button class="btn small" id="b-review" ${busy || !edit ? "disabled" : ""}>${busy ? "Reviewing…" : label}</button>`;
+  if (!r || (edit && r.edit_at !== edit.at)) return `<div class="card"><div class="row"><b>🔍 Review</b><span class="small muted">${edit ? (r ? "the Short changed since the last review" : "not reviewed yet") : "needs the finished Short first"}</span><div class="spacer"></div>${btn("Review it")}</div></div>`;
+  const v = {ready: "✅ Ready to post", fix: "🛠️ Needs fixes", redo: "❌ Needs a redo"}[r.verdict], sc = r.scores;
+  const issues = r.scenes.flatMap(s => s.issues.map(i => ({n: s.n, ...i})));
+  return `<div class="card"><div class="row"><b>🔍 Review</b><span class="pill">${v}</span><span class="small muted">reviewed ${ago(r.at)}</span><div class="spacer"></div>${btn("Review again")}</div>
+    <p>${esc(r.summary)}</p>
+    <div class="row small">${[["hook", sc.hook], ["visuals", sc.visuals], ["story", sc.story], ["text", sc.text_and_captions], ["pacing", sc.pacing]].map(([k, x]) => `<span class="pill plain">${k} ${x}/10</span>`).join("")}</div>
+    ${r.top_fixes.length ? `<h3>Top fixes</h3><ol class="small">${r.top_fixes.map(x => `<li>${esc(x)}</li>`).join("")}</ol>` : ""}
+    ${issues.length ? `<table class="small">${issues.map(i => `<tr><td>scene ${i.n}</td><td><span class="pill plain">${esc(i.severity)}</span></td><td>${esc(i.kind.replace("_", " "))}</td><td>${esc(i.what)}</td><td class="muted">${esc(i.fix.replace("_", " "))}${i.search ? " “" + esc(i.search) + "”" : ""}${i.edge ? " " + esc(i.edge) : ""}${i.new_headline ? " “" + esc(i.new_headline) + "”" : ""}</td></tr>`).join("")}</table>` : ""}
+    <p class="small">${r.measurements.map(c => `${c.ok ? "✅" : "⚠️"} ${esc(c.check)}`).join(" · ")}</p></div>`;
 }
 
 function editBlock(e, busy, ready) {

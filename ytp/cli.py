@@ -425,6 +425,29 @@ def cmd_cutter(a):
     print(f"  video: {production_dir(s.root, e['based_on']) / 'short.mp4'}")
 
 
+def cmd_reviewer(a):
+    from .agents.base import Ctx
+    from .team.narrator import production_dir
+    from .team.reviewer import Reviewer
+    s, db = _ctx()
+    r = Reviewer().run_on(Ctx(s, db, _runner(s)), video_id=a.id, force=a.again)
+    sc = r["scores"]
+    print(f"review of: {r['title']}  ->  {r['verdict'].upper()}"
+          + (f" (Claude said {r['claude_verdict']})" if r["claude_verdict"] != r["verdict"] else ""))
+    print(f"  {r['summary']}")
+    print(f"  scores: hook {sc['hook']}, visuals {sc['visuals']}, story {sc['story']}, "
+          f"text {sc['text_and_captions']}, pacing {sc['pacing']}")
+    for s_ in r["scenes"]:
+        for i in s_["issues"]:
+            print(f"  scene {s_['n']} [{i['severity']}] {i['kind']}: {i['what']}  -> {i['fix']}"
+                  + (f" '{i['search']}'" if i["search"] else "") + (f" {i['edge']}" if i["edge"] else "")
+                  + (f" '{i['new_headline']}'" if i["new_headline"] else ""))
+    for c in r["measurements"]:
+        if not c["ok"]:
+            print(f"  measured [{c['severity']}] {c['check']}: {c['detail']}")
+    print(f"  report: {production_dir(s.root, r['based_on']) / 'review.md'}")
+
+
 def cmd_intel(a):
     from pathlib import Path
     from .config import load_settings
@@ -551,6 +574,10 @@ def main(argv=None):
     ct.add_argument("--id", help="another remade video instead of the latest")
     ct.add_argument("--again", action="store_true", help="cut it again even if it exists")
     ct.set_defaults(f=cmd_cutter)
+    rv = sub.add_parser("reviewer", help="Reviewer: watch the finished Short and list what to fix")
+    rv.add_argument("--id", help="another remade video instead of the latest")
+    rv.add_argument("--again", action="store_true", help="review it again even if this cut was reviewed")
+    rv.set_defaults(f=cmd_reviewer)
     it = sub.add_parser("intel", help="market scan: scan now, pull the cloud's results, or show them")
     it.add_argument("action", choices=["scan", "pull", "show"])
     it.add_argument("--store", help="folder to keep the data in (default data/intel)")

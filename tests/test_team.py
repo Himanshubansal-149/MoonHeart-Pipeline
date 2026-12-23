@@ -684,3 +684,77 @@ def test_editor_plans_cuts_and_renders(ready_to_edit, db, monkeypatch):
     lib = json.loads((settings.root / "data" / "music" / "library.json").read_text("utf-8"))
     assert lib[-1]["file"] == f"production/{vid}/music.wav" and lib[-1]["licence"].startswith("our own work")
     assert editor.ShortsEditor().run_on(Ctx(settings, db, FakeRunner([])), now=NOW) == e   # done: no new calls
+
+
+# ---------------------------------------------------------------- reviewer
+def test_scan_output_is_parsed():
+    from ytp.team.reviewer import parse_scan
+    v = ("[blackdetect @ 0] black_start:26.79 black_end:27.94 black_duration:1.15\n"
+         "[freezedetect @ 0] lavfi.freezedetect.freeze_start: 4.5\n[freezedetect @ 0] lavfi.freezedetect.freeze_end: 6.25\n")
+    a = "  Integrated loudness:\n    I:         -14.3 LUFS\n  True peak:\n    Peak:       -1.4 dBFS\n"
+    assert parse_scan(v, a) == {"black": [(26.79, 27.94)], "frozen": [(4.5, 6.25)], "lufs": -14.3, "true_peak": -1.4}
+
+
+@pytest.fixture
+def edited(ready_to_edit, db, monkeypatch):
+    from ytp.team import editor
+    settings, vid, d = ready_to_edit
+    monkeypatch.setattr(editor.ShortsEditor, "probe", staticmethod(
+        lambda p: (1080, 1920, 20.05) if p.name == "short.mp4" else (3840, 2160, 100.0)))
+    disc = np.zeros((270, 480), np.uint8)
+    disc[100:170, 200:280] = 200
+    monkeypatch.setattr(editor.ShortsEditor, "frame", staticmethod(lambda clip, at: disc))
+    monkeypatch.setattr(editor.ShortsEditor, "assemble",
+                        staticmethod(lambda scenes, voice, music, lines, work, out: out.write_bytes(b"video") or out))
+    monkeypatch.setattr(editor.ShortsEditor, "measure", staticmethod(lambda p: -14.0))
+    plan = {"scenes": [{"n": n, "headline": "No SUN ☀️", "move": "drift", "look": "natural", "enter": "cut",
+                        "exit": "black_at_word" if n == 3 else "cut", "black_word": "Gone." if n == 3 else None,
+                        "music": "full", "speed": 1.0} for n in (1, 2, 3)],
+            "loop_back": False, "bpm": 132, "idea": "steady cuts then black"}
+    editor.ShortsEditor().run_on(Ctx(settings, db, FakeRunner([plan])), now=NOW)
+    led = {"earth.mp4": {"licence": "NASA media usage guidelines"}, "sun.mp4": {"licence": "NASA media usage guidelines"}}
+    (settings.media / "footage" / "licences.json").write_text(json.dumps(led), "utf-8")
+    return settings, vid, d
+
+
+def test_reviewer_merges_measurements_and_frame_review(edited, db, monkeypatch):
+    from ytp.team import reviewer
+    settings, vid, d = edited
+    monkeypatch.setattr(reviewer.Reviewer, "probe", staticmethod(lambda p: (1080, 1920, 20.05)))
+    monkeypatch.setattr(reviewer.Reviewer, "grab", staticmethod(
+        lambda video, at, out: (out.parent.mkdir(parents=True, exist_ok=True), out.write_bytes(b"\xff\xd8\xff jpg"))[1] and out))
+    gone = 12 + 5 * (20 - 12 - 0.5) / 6
+    monkeypatch.setattr(reviewer.Reviewer, "measure", staticmethod(lambda p: {
+        "black": [(gone + 0.05, 20.0), (5.0, 6.0)], "frozen": [], "lufs": -14.4, "true_peak": -0.3}))
+    issue = lambda frame, **kw: {"frame": frame, "kind": kw.get("kind", "baked_text"), "severity": kw.get("sev", "high"),
+                                 "what": "a date stamp in the bottom-left corner", "fix": kw.get("fix", "crop_edge"),
+                                 "search": kw.get("search"), "edge": kw.get("edge", "bottom"),
+                                 "new_headline": kw.get("nh")}
+    base = {"scores": {"hook": 8, "visuals": 6, "story": 7, "text_and_captions": 8, "pacing": 7},
+            "summary": "Strong hook and a great cut to black, but footage text must go.",
+            "best_moment": "the cut to black on Gone.", "top_fixes": ["crop the date stamp"]}
+    bad = {**base, "verdict": "ready", "scenes": [
+        {"n": 1, "score": 8, "matches_line": True, "issues": [issue(99)]},
+        {"n": 2, "score": 5, "matches_line": False, "issues": [issue(2, fix="replace_clip", edge=None)]},
+        {"n": 3, "score": 7, "matches_line": True, "issues": []}]}
+    good = {**base, "verdict": "ready", "scenes": [
+        {"n": 1, "score": 8, "matches_line": True, "issues": []},
+        {"n": 2, "score": 5, "matches_line": False,
+         "issues": [issue(2, kind="off_topic", sev="medium", fix="replace_clip", edge=None, search="city lights at night")]},
+        {"n": 3, "score": 7, "matches_line": True, "issues": [issue(4, sev="low")]}]}
+    runner = FakeRunner([bad, good])
+    r = reviewer.Reviewer().run_on(Ctx(settings, db, runner), now=NOW)
+    first = runner.calls[0]
+    assert first["tools"] == [] and len(first["images"]) == 5          # scene 1: 1 frame, scenes 2 and 3: 2 each
+    assert "cut to black on 'Gone.'" in first["prompt"]                # the planned black is explained to Claude
+    rep = runner.calls[1]["prompt"]
+    assert "frame 99 does not exist" in rep and "needs `search`" in rep and "cannot be `ready`" in rep
+    m = {c["check"]: c for c in r["measurements"]}
+    assert not m["no unplanned black screens"]["ok"] and "5.0-6.0" in m["no unplanned black screens"]["detail"]
+    assert not m["no clipping (true peak under -1 dBTP)"]["ok"] and m["every clip has a licence record"]["ok"]
+    assert m["music is our own (no copyright claims)"]["ok"] and m["credits for the description"]["ok"]
+    assert r["claude_verdict"] == "ready" and r["verdict"] == "fix"     # the unplanned black screen is high severity
+    md = (d / "review.md").read_text("utf-8")
+    assert "Needs fixes" in md and "crop the bottom edge" in md and "city lights at night" in md
+    assert (d / "review" / "f01.jpg").exists() and r["frames"][0]["file"] == "f01.jpg"
+    assert reviewer.Reviewer().run_on(Ctx(settings, db, FakeRunner([])), now=NOW) == r    # same cut: not reviewed twice

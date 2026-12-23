@@ -60,7 +60,7 @@ def test_job_file_cannot_escape_the_job_folder(settings, db):
 
 def test_team_lists_all_ten_agents(settings, db):
     team = data.team(settings, db)
-    assert [a["name"] for a in team][:8] == ["scout", "picker", "breakdown", "remaker", "narrator", "footage", "cutter", "research"] and len(team) == 17
+    assert [a["name"] for a in team][:9] == ["scout", "picker", "breakdown", "remaker", "narrator", "footage", "cutter", "reviewer", "research"] and len(team) == 18
     assert "script" in next(a for a in team if a["name"] == "factcheck")["independent_of"]
 
 
