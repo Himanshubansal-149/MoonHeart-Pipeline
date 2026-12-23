@@ -232,13 +232,18 @@ def fetch(url: str) -> Clip | None:
 
 
 def _size(url: str) -> int | None:
-    req = urllib.request.Request(url, method="HEAD", headers={"User-Agent": http.UA})
-    try:
-        with urllib.request.urlopen(req, timeout=30) as r:
-            n = r.headers.get("Content-Length")
-            return int(n) if n and n.isdigit() else None
-    except Exception:  # noqa: BLE001 - the file is then tried by GET
-        return None
+    """The file's size in bytes: HEAD (twice), then a one-byte ranged GET. None if the server will not say."""
+    for method, extra in (("HEAD", {}), ("HEAD", {}), ("GET", {"Range": "bytes=0-0"})):
+        req = urllib.request.Request(url, method=method, headers={"User-Agent": http.UA, **extra})
+        try:
+            with urllib.request.urlopen(req, timeout=30) as r:
+                total = (r.headers.get("Content-Range") or "").rpartition("/")[2]
+                n = total if r.status == 206 else r.headers.get("Content-Length")
+                if n and n.isdigit():
+                    return int(n)
+        except Exception:  # noqa: BLE001 - try the next way; unknown size is allowed and checked while downloading
+            continue
+    return None
 
 
 def fits(clip: Clip) -> Clip:

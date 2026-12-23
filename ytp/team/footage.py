@@ -86,7 +86,7 @@ class FootageScout(LLMAgent):
         self._trace_dir = d / "trace"
         scenes = self._scenes(root, r)
         if r.get("mode") == "footage":
-            result = self._planned(root, vid, r, scenes, now)
+            result = self._planned(ctx, root, vid, r, scenes, now)
             d.mkdir(parents=True, exist_ok=True)
             atomic_write(d / "footage.json", json.dumps(result, indent=2, ensure_ascii=False))
             atomic_write(d / "footage.md", footage_md(result))
@@ -150,7 +150,7 @@ class FootageScout(LLMAgent):
                         "narration": s["narration"], "on_screen_text": s["on_screen_text"], "visual": s["visual"]})
         return out
 
-    def _planned(self, root: Path, vid: str, r: dict, scenes: list[dict], now: datetime) -> dict:
+    def _planned(self, ctx: Ctx, root: Path, vid: str, r: dict, scenes: list[dict], now: datetime) -> dict:
         """The Remaker chose a clip for every scene from its footage menu: download those, no Claude call."""
         p = remaker.remakes_dir(root) / vid / "menu.json"
         if not p.exists():
@@ -167,8 +167,34 @@ class FootageScout(LLMAgent):
             why=("written for this clip: " + s["visual"])[:300]) for n, s in sorted(plan.items())])
         q = FootageSearch(scenes=[SceneSearch(n=n, need=s["visual"][:200], queries=menu["queries"][:3])
                                   for n, s in sorted(plan.items())])
+        self._files = {}
         out = self._fetch_picks(root, vid, r, scenes, q, picks, now)
         out["chosen_by"] = "remaker"
+        empty = [s["n"] for s in out["scenes"] if not s["clip"]]
+        if empty:   # a chosen clip and its backup would not download: Claude picks another from the same menu
+            usable = {k: c for k, c in self._pool.items() if self._files.get(k, True) is not None}
+            thumbs = {c["key"]: Path(c["thumb_file"]) for c in menu["clips"]}
+            usable = {k: c for k, c in usable.items() if thumbs[k].exists()}
+            if usable:
+                full, self._pool = self._pool, usable
+                self._ns = empty
+                brief = (root / "agents" / "footage.md").read_text(encoding="utf-8")
+                task = {"short": r["title"], "scenes": [s for s in scenes if s["n"] in empty],
+                        "candidates (image k is the k-th picture above)": [
+                            {"image": i + 1, **c.brief()} for i, c in enumerate(usable.values())]}
+                again, _, _ = self.ask(ctx, "\n\n".join([SAFETY, "YOUR BRIEF:\n" + brief,
+                                                         "The clips chosen for these scenes could not be downloaded. "
+                                                         "Pick another clip for each.",
+                                                         "TASK INPUT:\n" + json.dumps(task, ensure_ascii=False, indent=1),
+                                                         self.output_contract(FootagePicks)]),
+                                       FootagePicks, self._check_picks, images=[thumbs[k] for k in usable])
+                self._pool = full
+                new = {x.n: x for x in again.picks}
+                picks.picks = [new.get(x.n, x) for x in picks.picks]
+                out = self._fetch_picks(root, vid, r, scenes, q, picks, now)
+                out["chosen_by"] = "remaker"
+                out["notes"].append(f"scenes {empty}: the Remaker's clips would not download; the Footage scout "
+                                    "picked others from the same menu")
         return out
 
     # ---------------------------------------------------------------- checks
@@ -241,7 +267,7 @@ class FootageScout(LLMAgent):
     # ---------------------------------------------------------------- downloads (code)
     def _fetch_picks(self, root: Path, vid: str, r: dict, scenes: list[dict], q: FootageSearch,
                      picks: FootagePicks, now: datetime) -> dict:
-        files: dict[str, Path | None] = {}
+        files: dict[str, Path | None] = self.__dict__.setdefault("_files", {})
         media = self._media
 
         def get(key: str | None) -> Path | None:

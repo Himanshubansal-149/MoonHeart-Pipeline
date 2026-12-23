@@ -1073,3 +1073,49 @@ def test_a_topic_without_footage_is_given_up(broken_down, db, monkeypatch, tmp_p
     with pytest.raises(GiveUp, match="only 0 usable"):
         remaker.RemakerAgent().run_on(Ctx(settings, db, r), now=NOW)
     assert len(r.calls) == 1                       # never wrote a script it could not show
+
+
+def test_footage_scout_repicks_when_the_remakers_clip_will_not_download(broken_down, db, monkeypatch, tmp_path):
+    from ytp.team import footage, remaker
+    settings, best = broken_down
+    monkeypatch.setattr(http, "check_url", lambda u, timeout=12: "ok")
+    _patch_web(monkeypatch, tmp_path)
+    queries = {"queries": ["earth from space", "ocean currents", "sun corona", "night lights"]}
+    plan = remake_answer(best, scenes=footage_scenes(keys=[("esahubble_v0", None), ("esahubble_v1", None),
+                                                           ("esahubble_v2", None)]))
+    remaker.RemakerAgent().run_on(Ctx(settings, db, FakeRunner([queries, plan])), now=NOW)
+    pick = {"picks": [{"n": 1, "clip": "esahubble_v4", "backup": None, "framing": "globe", "start": "start",
+                       "fit": 7, "why": "the next best planet shot"}]}
+    r = FakeRunner([pick])
+    f = footage.FootageScout().run_on(Ctx(settings, db, r), now=NOW)
+    assert len(r.calls) == 1 and len(r.calls[0]["images"]) == 4          # v0 failed, so it is not offered again
+    assert [s["clip"] for s in f["scenes"]] == ["esahubble_v4", "esahubble_v1", "esahubble_v2"]
+    assert f["gaps"] == [] and any("picked others from the same menu" in n for n in f["notes"])
+
+
+def test_headlines_always_fit_the_screen(tmp_path):
+    from PIL import Image
+    from ytp.media import shorts_edit as se
+    lines, size = se.fit_headline("Why don't we FLY AWAY? 🌍")
+    assert lines == ["Why don't we FLY AWAY? 🌍"] and size < 96
+    assert se.text_width(lines[0], size) <= se.W - 2 * se.TEXT_MARGIN
+    long = "The STRAIGHTEST possible path through curved space is an ORBIT 🔄"
+    lines, size = se.fit_headline(long)
+    assert len(lines) == 2 and " ".join(lines) == long
+    assert all(se.text_width(x, size) <= se.W - 2 * se.TEXT_MARGIN for x in lines)
+    card = se.text_card(long, tmp_path / "c.png")
+    alpha = Image.open(card).getchannel("A")
+    box = alpha.getbbox()
+    assert box[0] >= se.TEXT_MARGIN - 10 and box[2] <= se.W - se.TEXT_MARGIN + 10
+
+
+def test_editor_skips_a_clips_own_black_fade_in():
+    from ytp.team.editor import ShortsEditor
+    e = ShortsEditor()
+    e.blacks = lambda clip: [(0.0, 0.84)]
+    notes = []
+    assert e._skip_black("c.mp4", 0.5, 4.0, 6.0, notes, 3) == pytest.approx(0.89)
+    assert "black at 0-0.84 s" in notes[0]
+    e.blacks = lambda clip: [(0.0, 0.84), (5.0, 5.5)]
+    assert e._skip_black("c.mp4", 0.3, 3.0, 6.0, [], 1) == pytest.approx(0.89)   # fits between the two
+    assert e._skip_black("c.mp4", 1.5, 3.0, 6.0, [], 1) == 1.5                    # already clear

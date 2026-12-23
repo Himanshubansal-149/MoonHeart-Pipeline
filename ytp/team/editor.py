@@ -58,6 +58,7 @@ class ShortsEditor(LLMAgent):
     # the heavy parts are attributes so tests can replace them
     probe = staticmethod(se.probe)
     frame = staticmethod(se.gray_frame)
+    blacks = staticmethod(se.black_spans)
     assemble = staticmethod(se.assemble)
     measure = staticmethod(loudness)
 
@@ -183,12 +184,31 @@ class ShortsEditor(LLMAgent):
         need = D * speed + 0.2
         avail = max(0.0, dur - need)
         src = 0.0 if loop else {"start": min(avail, 0.05 * dur), "middle": avail / 2, "end": max(0.0, avail - 0.2)}[hint]
+        if not loop:
+            src = self._skip_black(clip, src, need, avail, notes, n)
         a = self.frame(clip, src + min(0.5, need / 2))
         box = se.globe_box(a, w, h) if framing == "globe" else None
         if framing == "globe" and box is None:
             notes.append(f"scene {n}: no single round object to centre, so the clip fills the screen")
         frame, crop = ("globe", box) if box else ("fill", se.fill_box(a, w, h))
         return se.Scene(start_s, end_s, clip, src_start=round(src, 2), speed=speed, frame=frame, crop=crop, loop=loop)
+
+    def _skip_black(self, clip: Path, src: float, need: float, avail: float, notes: list[str], n: int) -> float:
+        """Move the shot off the clip's own black stretches (fade-ins, gaps between sections)."""
+        spans = self.blacks(clip)
+        if not spans:
+            return src
+        hit = lambda s: [(a, b) for a, b in spans if a < s + need and b > s]
+        if not hit(src):
+            return src
+        options = sorted({0.0, avail, *(min(avail, b + 0.05) for _, b in spans),
+                          *(max(0.0, a - need - 0.05) for a, _ in spans)}, key=lambda s: abs(s - src))
+        best = next((s for s in options if not hit(s)), None)
+        if best is None:   # black everywhere a shot this long could sit: keep the least black window
+            best = min(options, key=lambda s: sum(min(b, s + need) - max(a, s) for a, b in hit(s)))
+        notes.append(f"scene {n}: the clip is black at {', '.join(f'{a:g}-{b:g} s' for a, b in hit(src))}; "
+                     f"the shot starts at {best:.2f} s instead of {src:.2f} s")
+        return best
 
     def cut(self, v: dict, f: dict, plan: EditPlan, notes: list[str]) -> tuple[list[se.Scene], list[tuple]]:
         fs = {s["n"]: s for s in f["scenes"]}

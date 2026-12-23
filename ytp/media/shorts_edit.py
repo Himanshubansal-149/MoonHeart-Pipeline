@@ -7,6 +7,7 @@ Everything is rendered with FFmpeg (bundled with imageio-ffmpeg) and Pillow; not
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -86,11 +87,10 @@ def _is_emoji(ch: str) -> bool:
     return o >= 0x2190 and not (0x3000 <= o <= 0x9FFF) or o in (0xFE0F, 0x200D)
 
 
-def text_card(text: str, path: Path, size: int = 96) -> Path:
-    """Big headline: UPPERCASE words in yellow, others white, black outline, colour emoji."""
-    font, emo = ImageFont.truetype(FONT, size), ImageFont.truetype(EMOJI, int(size * 0.86))
-    img = Image.new("RGBA", (W, int(size * 2.2)), (0, 0, 0, 0))
-    d = ImageDraw.Draw(img)
+TEXT_MARGIN = 70        # the headline never comes closer than this to the left or right edge
+
+
+def _runs(text: str) -> list[tuple[str, bool]]:
     runs: list[tuple[str, bool]] = []                  # (text, is_emoji)
     for ch in text:
         e = _is_emoji(ch)
@@ -98,19 +98,58 @@ def text_card(text: str, path: Path, size: int = 96) -> Path:
             runs[-1] = (runs[-1][0] + ch, e)
         else:
             runs.append((ch, e))
-    widths = [d.textlength(t, font=emo if e else font) for t, e in runs]
-    x = (W - sum(widths)) / 2
-    y = int(size * 0.45)
-    for (t, e), w in zip(runs, widths):
-        if e:
-            d.text((x, y + size * 0.08), t, font=emo, embedded_color=True)
-        else:
-            cx = x
-            for word in t.split(" "):
-                col = YELLOW if word.isupper() and len(word) > 1 else WHITE
-                d.text((cx, y), word, font=font, fill=col, stroke_width=max(6, size // 12), stroke_fill=(0, 0, 0, 255))
-                cx += d.textlength(word + " ", font=font)
-        x += w
+    return runs
+
+
+def _fonts(size: int):
+    return ImageFont.truetype(FONT, size), ImageFont.truetype(EMOJI, int(size * 0.86))
+
+
+def text_width(text: str, size: int) -> float:
+    font, emo = _fonts(size)
+    d = ImageDraw.Draw(Image.new("RGBA", (8, 8)))
+    return sum(d.textlength(t, font=emo if e else font) for t, e in _runs(text)) + 2 * max(6, size // 12)
+
+
+def fit_headline(text: str, size: int = 96) -> tuple[list[str], int]:
+    """The lines and font size that keep the headline inside the screen: shrink first, then two lines."""
+    room = W - 2 * TEXT_MARGIN
+    for s in range(size, 63, -4):
+        if text_width(text, s) <= room:
+            return [text], s
+    words = text.split(" ")
+    splits = [(" ".join(words[:i]), " ".join(words[i:])) for i in range(1, len(words))] or [(text, "")]
+    for s in range(size, 39, -4):
+        ok = [sp for sp in splits if max(text_width(x, s) for x in sp if x) <= room]
+        if ok:
+            best = min(ok, key=lambda sp: abs(text_width(sp[0], s) - text_width(sp[1], s)))
+            return [x for x in best if x], s
+    return [x for x in splits[len(splits) // 2] if x], 40
+
+
+def text_card(text: str, path: Path, size: int = 96) -> Path:
+    """Big headline: UPPERCASE words in yellow, others white, black outline, colour emoji. Always fits the screen."""
+    lines, size = fit_headline(text, size)
+    font, emo = _fonts(size)
+    step = int(size * 1.2)
+    img = Image.new("RGBA", (W, int(size * 2.2) + step * (len(lines) - 1)), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    for i, line in enumerate(lines):
+        runs = _runs(line)
+        widths = [d.textlength(t, font=emo if e else font) for t, e in runs]
+        x = (W - sum(widths)) / 2
+        y = int(size * 0.45) + i * step
+        for (t, e), w in zip(runs, widths):
+            if e:
+                d.text((x, y + size * 0.08), t, font=emo, embedded_color=True)
+            else:
+                cx = x
+                for word in t.split(" "):
+                    col = YELLOW if word.isupper() and len(word) > 1 else WHITE
+                    d.text((cx, y), word, font=font, fill=col, stroke_width=max(6, size // 12),
+                           stroke_fill=(0, 0, 0, 255))
+                    cx += d.textlength(word + " ", font=font)
+            x += w
     img.save(path)
     return path
 
@@ -158,6 +197,17 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 
 
 # ---------------------------------------------------------------- measuring clips
+def black_spans(clip: Path) -> list[tuple[float, float]]:
+    """Where the clip itself is (nearly) black, e.g. a fade in from black: shots should not start there."""
+    try:
+        r = subprocess.run([ffmpeg(), "-nostdin", "-hide_banner", "-i", str(clip), "-vf",
+                            "blackdetect=d=0.1:pix_th=0.10", "-an", "-f", "null", "-"],
+                           capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=300)
+    except (OSError, subprocess.SubprocessError):
+        return []
+    return [(float(a), float(b)) for a, b in re.findall(r"black_start:([\d.]+) black_end:([\d.]+)", r.stderr)]
+
+
 def probe(clip: Path) -> tuple[int, int, float]:
     """(width, height, seconds) of a video file."""
     import re

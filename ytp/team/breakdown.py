@@ -37,6 +37,27 @@ NOT_ANIMATED = re.compile(
     r"|\b(their|original|creator'?s|this creator'?s)\s+(footage|clips?|video|artwork|images?)", re.I)
 
 
+def reference_item(root: Path, vid: str) -> dict | None:
+    """One of the owner's reference Shorts (refrence/reference_videos.json), shaped like a Picker pick."""
+    try:
+        refs = json.loads((root / "refrence" / "reference_videos.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    r = next((x for x in refs if x.get("id") == vid), None)
+    if r is None:
+        return None
+    m = re.fullmatch(r"PT(?:(\d+)M)?(?:(\d+)S)?", r.get("duration") or "")
+    seconds = int(m.group(1) or 0) * 60 + int(m.group(2) or 0) if m else 0
+    views, subs = int(r.get("views") or 0), int((r.get("channel") or {}).get("subs") or 0)
+    return {"id": vid, "url": r.get("url") or f"https://www.youtube.com/shorts/{vid}", "title": r["title"],
+            "channel": (r.get("channel") or {}).get("name", ""), "seconds": seconds or 30,
+            "description": r.get("description", ""), "tags": r.get("tags", []), "published": r.get("published"),
+            "numbers": {"views": views, "likes": int(r.get("likes") or 0), "comments": int(r.get("comments") or 0),
+                        "channel_subs": subs, "views_per_sub": round(views / subs, 1) if subs else None},
+            "why_it_works": "the owner chose it as a reference Short: the style they want",
+            "our_better_version": None}
+
+
 def breakdowns_dir(root: Path) -> Path:
     return root / "data" / "breakdowns"
 
@@ -121,9 +142,9 @@ class BreakdownAgent(LLMAgent):
         top = picks["top10"]
         if video_id is None:
             return picks["best"], [t for t in top if t["id"] != picks["best"]["id"]]
-        it = next((t for t in top if t["id"] == video_id), None)
+        it = next((t for t in top if t["id"] == video_id), None) or reference_item(root, video_id)
         if it is None:
-            raise AgentFailed(f"breakdown: {video_id} is not in the latest top 10")
+            raise AgentFailed(f"breakdown: {video_id} is not in the latest top 10 or the owner's reference Shorts")
         return it, [t for t in top if t["id"] != video_id]
 
     def run_on(self, ctx: Ctx, video_id: str | None = None, force: bool = False,
