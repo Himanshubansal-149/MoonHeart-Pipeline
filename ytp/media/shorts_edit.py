@@ -298,6 +298,15 @@ def render_scene(sc: Scene, star: Path, out: Path, card: Path | None = None) -> 
     return out
 
 
+def voice_only(picture: Path, voice: Path, out: Path, total: float) -> Path:
+    """The same picture with only the voice (no music): the owner adds a licensed song in the YouTube app."""
+    aud = f"[1:a]aresample=48000,pan=stereo|c0=c0|c1=c0,loudnorm=I=-14:TP=-1.5:LRA=11,atrim=0:{total}[aout]"
+    run([ffmpeg(), "-v", "error", "-y", "-i", str(picture), "-i", str(voice), "-filter_complex", aud,
+         "-map", "0:v", "-map", "[aout]", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
+         "-movflags", "+faststart", "-t", f"{total}", str(out)])
+    return out
+
+
 def assemble(scenes: list[Scene], voice: Path, music: Path, lines: list[dict], work: Path, out: Path,
              music_gain_db: float = -9.0) -> Path:
     work.mkdir(parents=True, exist_ok=True)

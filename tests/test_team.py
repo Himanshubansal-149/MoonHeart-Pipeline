@@ -1130,3 +1130,31 @@ def test_remaker_never_ends_on_an_unfinished_line(broken_down, db, monkeypatch):
     r = FakeRunner([remake_answer(best, scenes=sc), remake_answer(best)])
     remaker.RemakerAgent(mode="animated").run_on(Ctx(settings, db, r), now=NOW)
     assert "is unfinished" in r.calls[1]["prompt"]
+
+
+def test_kit_uploads_the_voice_only_copy_and_gives_phone_steps(packaged):
+    from ytp.team.publisher import Publisher
+    settings, vid, d = packaged
+    _review(d, vid, "ready")
+    (d / "short_voice_only.mp4").write_bytes(b"voice only")
+    pub = Publisher(settings)
+    pub.approve(now=NOW)
+    k = pub.kit()
+    kit = pathlib.Path(k["folder"])
+    assert (kit / "what-if-earth-lost-its-oceans-tonight.mp4").read_bytes() == b"voice only"
+    assert (kit / "what-if-earth-lost-its-oceans-tonight (preview with our phonk).mp4").exists()
+    assert k["mode"] == "phone_add_sound" and any("Use this sound" in s for s in k["steps"])
+
+
+def test_voice_only_copy_has_the_picture_and_only_the_voice(tmp_path):
+    import subprocess
+    import soundfile as sf
+    from ytp.media import shorts_edit as se
+    from ytp.media.audio import ffmpeg
+    pic = tmp_path / "picture.mp4"
+    subprocess.run([ffmpeg(), "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=blue:s=108x192:d=2", "-r", "30",
+                    "-pix_fmt", "yuv420p", str(pic)], check=True)
+    sf.write(tmp_path / "voice.wav", tone(2.0), 24_000)
+    out = se.voice_only(pic, tmp_path / "voice.wav", tmp_path / "v.mp4", 2.0)
+    w, h, secs = se.probe(out)
+    assert (w, h) == (108, 192) and abs(secs - 2.0) < 0.15

@@ -144,7 +144,12 @@ class Publisher:
         k = self.s.media / "ready" / self.vid
         k.mkdir(parents=True, exist_ok=True)
         name = f"{_slug(p['title'])}.mp4"
-        shutil.copyfile(self.video, k / name)
+        quiet = self.d / "short_voice_only.mp4"
+        if quiet.exists():      # upload the voice-only copy; the song is added in the YouTube app (licensed there)
+            shutil.copyfile(quiet, k / name)
+            shutil.copyfile(self.video, k / f"{_slug(p['title'])} (preview with our phonk).mp4")
+        else:
+            shutil.copyfile(self.video, k / name)
         (k / "title.txt").write_text(p["title"], encoding="utf-8")
         (k / "description.txt").write_text(p["description"], encoding="utf-8")
         (k / "tags.txt").write_text(", ".join(p["tags"]), encoding="utf-8")
@@ -163,7 +168,27 @@ class Publisher:
             "(or run: python -m ytp publisher done <link>).",
             "Open the video, post pinned_comment.txt as a comment, then pin it (⋮ → Pin).",
         ]
-        out = {"folder": str(k), "video": str(k / name), "studio": url, "steps": steps}
+        if quiet.exists():
+            steps = [
+                f"Put {name} on your phone: on this PC open drive.google.com, drag the file in; on the phone open "
+                "the Google Drive app, tap the file's ⋮ → Download. (It is the voice-only copy: no music.)",
+                "Pick the song. For the exact song of a Short you like: open that Short in the YouTube app, tap the "
+                "song name at the bottom → 'Use this sound'. Or start a new Short (＋ → Short) and tap 'Add sound' "
+                "to search trending phonk.",
+                "In the Shorts camera tap the gallery square (bottom left) and choose the downloaded video. Keep "
+                "the full length → Done.",
+                "Tap the song bar to choose which part plays (start it on the drop).",
+                "Tap 'Volume': Original sound (our voice) 100%, Added sound about 30-40%, so the voice stays clear.",
+                "Tap Next. Caption: paste title.txt. Audience: 'No, it's not made for kids'. Visibility: Public. "
+                "Tap 'Upload Short'.",
+                "On the PC: open YouTube Studio → Content → this Short → Details. Paste description.txt (it has the "
+                "credits NASA/ESA require) and tags.txt (Show more → Tags). Category: Science & Technology. Save.",
+                "Copy the Short's link, then click 'I uploaded it' on the dashboard and paste it "
+                "(or run: python -m ytp publisher done <link>).",
+                "Open the Short, post pinned_comment.txt as a comment, then pin it (⋮ → Pin).",
+            ]
+        out = {"folder": str(k), "video": str(k / name), "studio": url, "steps": steps,
+               "mode": "phone_add_sound" if quiet.exists() else "studio"}
         atomic_write(self.d / "kit.json", json.dumps(out, indent=2, ensure_ascii=False))
         return out
 

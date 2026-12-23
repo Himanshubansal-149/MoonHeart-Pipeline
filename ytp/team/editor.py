@@ -60,6 +60,7 @@ class ShortsEditor(LLMAgent):
     frame = staticmethod(se.gray_frame)
     blacks = staticmethod(se.black_spans)
     assemble = staticmethod(se.assemble)
+    voice_only = staticmethod(se.voice_only)
     measure = staticmethod(loudness)
 
     def run_on(self, ctx: Ctx, video_id: str | None = None, force: bool = False,
@@ -130,6 +131,9 @@ class ShortsEditor(LLMAgent):
         work = ctx.settings.media / "work" / vid
         t0 = time.time()
         self.assemble(scenes, d / "voice.wav", music, v["lines"], work, d / "short.mp4")
+        quiet = None
+        if (work / "picture.mp4").exists():   # the upload copy: voice only, the owner adds the song in the YouTube app
+            quiet = self.voice_only(work / "picture.mp4", d / "voice.wav", d / "short_voice_only.mp4", total).name
         render_s = round(time.time() - t0, 1)
 
         checks = self.verify(d / "short.mp4", total, notes)
@@ -141,7 +145,7 @@ class ShortsEditor(LLMAgent):
                             "text": s.text} for s in scenes],
                   "music": {"file": "music.wav", "bpm": plan.bpm, "sections": sections},
                   "checks": checks, "notes": notes, "credits": f["description_credit"],
-                  "video": "short.mp4"}
+                  "video": "short.mp4", "video_voice_only": quiet}
         text = json.dumps(result, indent=2, ensure_ascii=False)
         atomic_write(d / "edit.json", text)
         return json.loads(text)          # the same plain JSON a rerun reads back
