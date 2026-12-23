@@ -32,6 +32,7 @@ WORDS_PER_S = 3.2
 MENU_MIN = 4          # fewer usable clips than this: the topic cannot be made from footage
 MENU_USES = 2         # one clip for at most this many scenes
 MIN_CLIP_FIT = 6      # a scene must be written for its clip
+LIBRARY_MAX = 8       # clips from our own library added to the menu at most
 BAD_SOURCES = re.compile(r"(^|\.)(youtube\.com|youtu\.be|tiktok\.com|instagram\.com|facebook\.com|x\.com|twitter\.com|"
                          r"reddit\.com|quora\.com|pinterest\.\w+)$", re.I)
 
@@ -129,14 +130,23 @@ class RemakerAgent(LLMAgent):
         scout = FootageScout()
         pool, _ = scout._candidates(FootageSearch(scenes=[SceneSearch(n=i + 1, need=f"footage of {x}", queries=[x])
                                                           for i, x in enumerate(q.queries)]), d / "thumbs")
+        thumbs = dict(scout._thumbs)
+        media = ctx.settings.media     # clips already in our library: no download, licence already recorded
+        added = 0
+        for x in q.queries:
+            for e in fs.library(media, x)[:3]:
+                pic = fs.footage_dir(media) / (e.get("thumb") or "")
+                if e["key"] not in pool and e.get("thumb") and pic.exists() and added < LIBRARY_MAX:
+                    pool[e["key"]], thumbs[e["key"]] = fs.clip_from_index(e), pic
+                    added += 1
         if len(pool) < MENU_MIN:
             raise GiveUp(f"remaker: only {len(pool)} usable NASA/ESA clips exist for this topic "
                          f"(searched: {', '.join(q.queries)}); a footage Short needs at least {MENU_MIN}")
         d.mkdir(parents=True, exist_ok=True)
         atomic_write(p, json.dumps({"queries": q.queries, "clips": [
-            {**fs.as_dict(c), "thumb_file": scout._thumbs[k].as_posix()} for k, c in pool.items()]},
+            {**fs.as_dict(c), "thumb_file": thumbs[k].as_posix()} for k, c in pool.items()]},
             indent=1, ensure_ascii=False))
-        return {k: _menu_entry(c) for k, c in pool.items()}, dict(scout._thumbs), q.queries
+        return {k: _menu_entry(c) for k, c in pool.items()}, thumbs, q.queries
 
     @staticmethod
     def _breakdown(root: Path, video_id: str | None) -> dict:

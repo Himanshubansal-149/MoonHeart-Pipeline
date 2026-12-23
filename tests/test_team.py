@@ -576,7 +576,7 @@ def test_footage_download_falls_back_to_a_smaller_file(tmp_path, monkeypatch):
     led = json.loads((tmp_path / "footage" / "licences.json").read_text("utf-8"))
     assert led["svs1.mp4"]["licence"].startswith("NASA media usage") and "drop the clip's audio" in led["svs1.mp4"]["rules"]
     c2 = fs.Clip("svs2", "svs", "p", "Y", files=["https://evil.example/y.mp4"])
-    with pytest.raises(fs.http.HttpError, match="not a NASA/ESA file address"):
+    with pytest.raises(fs.http.HttpError, match="not a file address we trust"):
         fs.download(tmp_path, c2)
 
 
@@ -1158,3 +1158,126 @@ def test_voice_only_copy_has_the_picture_and_only_the_voice(tmp_path):
     out = se.voice_only(pic, tmp_path / "voice.wav", tmp_path / "v.mp4", 2.0)
     w, h, secs = se.probe(out)
     assert (w, h) == (108, 192) and abs(secs - 2.0) < 0.15
+
+
+# ---------------------------------------------------------------- NASA library + Wikimedia Commons
+def _nasa_api(items, assets):
+    def get_json(url, ttl_s=86400, timeout=20):
+        if "/asset/" in url:
+            return {"collection": {"items": [{"href": h} for h in assets]}}
+        return {"collection": {"items": items}}
+    return get_json
+
+
+def test_nasa_library_items_are_parsed_and_filtered(monkeypatch):
+    from ytp.media import footage as fs
+    base = "http://images-assets.nasa.gov/video/x/x"
+    item = lambda title, desc="Saturn's rings from Cassini.", creator="NASA/JPL-Caltech", kind="video": [{
+        "data": [{"nasa_id": "x", "title": title, "description": desc, "media_type": kind, "center": "JPL",
+                  "secondary_creator": creator, "keywords": ["Saturn"]}],
+        "links": [{"href": "https://images-assets.nasa.gov/video/x/x~thumb.jpg", "render": "image"}]}]
+    assets = [base + "~orig.mp4", base + "~large.mp4", base + ".srt", base + "~thumb.jpg"]
+    monkeypatch.setattr(fs.http, "get_json", _nasa_api(item("Saturn ring dive"), assets))
+    c = fs.nasa_fetch(fs.NASA_DETAILS + "x")
+    assert not c.problem and c.kind == "video" and c.files == ["https://images-assets.nasa.gov/video/x/x~orig.mp4",
+                                                               "https://images-assets.nasa.gov/video/x/x~large.mp4"]
+    assert c.credit_line() == "NASA/JPL-Caltech" and c.licence.startswith("NASA Image and Video Library")
+    monkeypatch.setattr(fs.http, "get_json", _nasa_api(item("This Week @NASA: Saturn"), assets))
+    assert fs.nasa_fetch(fs.NASA_DETAILS + "x").problem == "a show, talk or news item, not footage"
+    monkeypatch.setattr(fs.http, "get_json", _nasa_api(item("Saturn", desc="Image © 2024 Some Observatory"), assets))
+    assert fs.nasa_fetch(fs.NASA_DETAILS + "x").problem == "credits name a copyright holder"
+    monkeypatch.setattr(fs.http, "get_json", _nasa_api(item("Saturn", creator=""), assets))
+    assert fs.nasa_fetch(fs.NASA_DETAILS + "x").credit_line() == "NASA"
+    assert not fs.NASA_NOT_BROLL.search("High pressure clouds of Jupiter")
+
+
+def _commons_page(lic, short, w=4000, h=3000, mime="image/jpeg", restrictions="", artist="Jane Doe"):
+    meta = {"License": {"value": lic}, "LicenseShortName": {"value": short}, "Artist": {"value": f"<a>{artist}</a>"},
+            "Restrictions": {"value": restrictions}, "LicenseUrl": {"value": "https://creativecommons.org/x"},
+            "ImageDescription": {"value": "The Andromeda galaxy"}}
+    return {"pageid": 42, "title": "File:Andromeda galaxy.jpg", "imageinfo": [{
+        "url": "https://upload.wikimedia.org/wikipedia/commons/a/ab/Andromeda_galaxy.jpg", "width": w, "height": h,
+        "size": 5_000_000, "mime": mime, "extmetadata": meta,
+        "thumburl": "https://upload.wikimedia.org/wikipedia/commons/thumb/a/ab/Andromeda_galaxy.jpg/480px-Andromeda_galaxy.jpg"}]}
+
+
+def test_wikimedia_keeps_only_free_licences():
+    from ytp.media import footage as fs
+    u = fs.COMMONS_FILE + "File:Andromeda_galaxy.jpg"
+    ok = fs.commons_parse(u, _commons_page("cc-by-4.0", "CC BY 4.0"))
+    assert not ok.problem and ok.key == "wm_42" and ok.kind == "image"
+    assert ok.files == ["https://upload.wikimedia.org/wikipedia/commons/a/ab/Andromeda_galaxy.jpg",   # 5 MB: original
+                        "https://upload.wikimedia.org/wikipedia/commons/thumb/a/ab/Andromeda_galaxy.jpg/1920px-Andromeda_galaxy.jpg"]
+    assert ok.credit_line() == "Jane Doe, CC BY 4.0, via Wikimedia Commons" and ok.licence == "CC BY 4.0"
+    assert not fs.commons_parse(u, _commons_page("pd", "Public domain")).problem
+    assert not fs.commons_parse(u, _commons_page("cc0", "CC0")).problem
+    for lic in ("cc-by-sa-4.0", "cc-by-nc-2.0", "cc-by-nd-3.0", "gfdl", ""):
+        assert "not free" in fs.commons_parse(u, _commons_page(lic, lic)).problem, lic
+    assert fs.commons_parse(u, _commons_page("pd", "PD", restrictions="personality")).problem.startswith("restricted")
+    assert fs.commons_parse(u, _commons_page("pd", "PD", w=800, h=600)).problem == "picture too small"
+    assert fs.commons_parse(u, _commons_page("pd", "PD", mime="image/svg+xml")).problem.startswith("not a photo")
+    v = fs.commons_parse(u, _commons_page("pd", "PD", w=1280, h=720, mime="video/webm"))
+    assert v.kind == "video" and not v.problem
+    pg = _commons_page("pd", "PD", w=1920, h=1080, mime="video/webm")
+    pg["imageinfo"][0]["url"] = "https://upload.wikimedia.org/wikipedia/commons/0/05/Holes.webm?utm_source=x"
+    v = fs.commons_parse(u, pg)
+    assert v.files == ["https://upload.wikimedia.org/wikipedia/commons/transcoded/0/05/Holes.webm/Holes.webm.1080p.vp9.webm",
+                       "https://upload.wikimedia.org/wikipedia/commons/transcoded/0/05/Holes.webm/Holes.webm.720p.vp9.webm",
+                       "https://upload.wikimedia.org/wikipedia/commons/0/05/Holes.webm"]
+
+
+def test_a_photo_becomes_a_clip_in_its_source_folder_with_index_and_thumb(tmp_path, monkeypatch):
+    from PIL import Image
+    from ytp.media import footage as fs
+    def get_file(url, out):
+        Image.new("RGB", (1200, 1600), (20, 30, 90)).save(out, "JPEG")
+    monkeypatch.setattr(fs, "_get_file", get_file)
+    monkeypatch.setattr(fs, "_size", lambda u: None)
+    c = fs.commons_parse(fs.COMMONS_FILE + "File:Andromeda_galaxy.jpg", _commons_page("pd", "Public domain"))
+    out = fs.download(tmp_path, c)
+    lib = tmp_path / "footage"
+    assert out == lib / "wikimedia" / "images" / "wm_42.mp4"
+    assert (lib / "wikimedia" / "images" / "wm_42.jpg").exists()
+    w, h, secs = __import__("ytp.media.shorts_edit", fromlist=["probe"]).probe(out)
+    assert (w, h) == (1200, 1600) and abs(secs - fs.STILL_SECONDS) < 0.2
+    idx = json.loads((lib / "index.json").read_text("utf-8"))["wm_42"]
+    assert idx["kind"] == "image" and idx["file"] == "wikimedia/images/wm_42.mp4" and idx["still"].endswith(".jpg")
+    assert (lib / idx["thumb"]).exists() and (lib / "README.md").exists()
+    led = json.loads((lib / "licences.json").read_text("utf-8"))["wm_42.mp4"]
+    assert led["licence"] == "Public domain" and led["path"] == "wikimedia/images/wm_42.mp4"
+    assert fs.library(tmp_path, "andromeda galaxy")[0]["key"] == "wm_42" and fs.library(tmp_path, "jupiter") == []
+    again = fs.clip_from_index(idx)                       # a library clip needs no new download
+    monkeypatch.setattr(fs, "_get_file", lambda u, o: (_ for _ in ()).throw(AssertionError("downloaded again")))
+    assert fs.download(tmp_path, again) == out and json.loads(
+        (lib / "licences.json").read_text("utf-8"))["wm_42.mp4"]["credit_line"].startswith("Jane Doe")
+
+
+def test_old_flat_clips_move_into_source_folders(tmp_path):
+    from ytp.media import footage as fs
+    lib = tmp_path / "media" / "footage"
+    lib.mkdir(parents=True)
+    (lib / "svs1.mp4").write_bytes(b"v")
+    (lib / "esahubble_x.mp4").write_bytes(b"v")
+    (lib / "esahubble_y.part").write_bytes(b"half")
+    (lib / "licences.json").write_text(json.dumps({
+        "svs1.mp4": {"source": "svs", "title": "Sun", "licence": "NASA", "credit": "", "seconds": 5},
+        "esahubble_x.mp4": {"source": "esahubble", "title": "Galaxy", "licence": "CC BY", "credit": "ESA"}}), "utf-8")
+    prod = tmp_path / "root" / "data" / "production" / "vid"
+    prod.mkdir(parents=True)
+    (prod / "footage.json").write_text(json.dumps({"scenes": [{"n": 1, "file": (lib / "svs1.mp4").as_posix()}]}), "utf-8")
+    moved = fs.migrate(tmp_path / "media", tmp_path / "root")
+    assert len(moved) == 2 and (lib / "nasa-svs" / "videos" / "svs1.mp4").exists()
+    assert (lib / "esa-hubble" / "videos" / "esahubble_x.mp4").exists() and not (lib / "esahubble_y.part").exists()
+    f = json.loads((prod / "footage.json").read_text("utf-8"))
+    assert f["scenes"][0]["file"].endswith("footage/nasa-svs/videos/svs1.mp4")
+    led = json.loads((lib / "licences.json").read_text("utf-8"))
+    assert led["svs1.mp4"]["path"] == "nasa-svs/videos/svs1.mp4" and "svs1" in json.loads((lib / "index.json").read_text("utf-8"))
+
+
+def test_nasa_logos_are_skipped_and_commons_music_credits_dropped():
+    from ytp.media import footage as fs
+    assert fs.NASA_NOT_BROLL.search("KENNEDY SPACE CENTER - This logo for the Gravity Probe B mission")
+    assert fs.NASA_NOT_BROLL.search("Apollo 11 mission patch") and fs.NASA_NOT_BROLL.search("NASA seal")
+    c = fs.commons_parse(fs.COMMONS_FILE + "File:x.webm",
+                         _commons_page("cc-by-4.0", "CC BY 4.0", 1920, 1080, "video/webm", artist="Video: ESO; Music: Zero Project"))
+    assert c.credit == "Video: ESO" and "Music" not in c.credit_line()

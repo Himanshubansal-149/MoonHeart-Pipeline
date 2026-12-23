@@ -29,7 +29,8 @@ MAX_POOL = 30         # thumbnails shown to Claude at most
 MAX_USES = 2          # one clip for at most this many scenes
 THUMB_SIDE = 480
 SAFE_HOSTS = {"assets.science.nasa.gov", "svs.gsfc.nasa.gov", "science.nasa.gov",
-              "cdn.esahubble.org", "esahubble.org", "cdn.esawebb.org", "esawebb.org"}
+              "cdn.esahubble.org", "esahubble.org", "cdn.esawebb.org", "esawebb.org",
+              "images-assets.nasa.gov", "upload.wikimedia.org", "thumb.wikimedia.org"}
 
 
 def _shrink(data: bytes) -> bytes:

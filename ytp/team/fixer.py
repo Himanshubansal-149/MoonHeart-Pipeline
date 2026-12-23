@@ -178,7 +178,7 @@ class Fixer(LLMAgent):
             return {}
         out = {}
         for name, x in led.items():
-            path = fs.footage_dir(media) / name
+            path = fs.footage_dir(media) / x.get("path", name)
             if not path.exists() or not x.get("licence"):
                 continue
             key = Path(name).stem
