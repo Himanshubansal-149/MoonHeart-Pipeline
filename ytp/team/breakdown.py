@@ -58,6 +58,33 @@ def reference_item(root: Path, vid: str) -> dict | None:
             "our_better_version": None}
 
 
+def lookup_item(api_key: str | None, vid: str) -> dict | None:
+    """Any public Short the owner names, read from the YouTube Data API (one unit), shaped like a Picker pick."""
+    if not api_key or not re.fullmatch(r"[\w-]{11}", vid):
+        return None
+    import urllib.request
+
+    from ..intel.scan import duration_s
+    from ..signals import http
+    url = ("https://www.googleapis.com/youtube/v3/videos?part=snippet,contentDetails,statistics&id=" + vid
+           + "&key=" + api_key)
+    try:   # a plain request: the address holds the API key, so it is never cached, logged or put in an error
+        with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": http.UA}), timeout=30) as r:
+            items = json.loads(r.read().decode("utf-8")).get("items", [])
+    except Exception:  # noqa: BLE001
+        raise AgentFailed("breakdown: YouTube did not answer the lookup for that Short; try again later") from None
+    if not items:
+        return None
+    sn, st = items[0]["snippet"], items[0].get("statistics", {})
+    views = int(st.get("viewCount") or 0)
+    return {"id": vid, "url": f"https://www.youtube.com/shorts/{vid}", "title": sn.get("title", ""),
+            "channel": sn.get("channelTitle", ""), "seconds": duration_s(items[0]["contentDetails"].get("duration")) or 30,
+            "description": sn.get("description", ""), "tags": sn.get("tags", []), "published": sn.get("publishedAt"),
+            "numbers": {"views": views, "likes": int(st.get("likeCount") or 0),
+                        "comments": int(st.get("commentCount") or 0)},
+            "why_it_works": "the owner chose this Short to remake", "our_better_version": None}
+
+
 def breakdowns_dir(root: Path) -> Path:
     return root / "data" / "breakdowns"
 
@@ -134,6 +161,7 @@ class BreakdownAgent(LLMAgent):
     schema = BreakdownOutput
     tools: list[str] = []
     max_turns = 4
+    api_key: str | None = None
 
     def target(self, root: Path, video_id: str | None) -> tuple[dict, list[dict]]:
         picks = picker.latest(root)
@@ -142,7 +170,8 @@ class BreakdownAgent(LLMAgent):
         top = picks["top10"]
         if video_id is None:
             return picks["best"], [t for t in top if t["id"] != picks["best"]["id"]]
-        it = next((t for t in top if t["id"] == video_id), None) or reference_item(root, video_id)
+        it = (next((t for t in top if t["id"] == video_id), None) or reference_item(root, video_id)
+              or lookup_item(self.api_key, video_id))
         if it is None:
             raise AgentFailed(f"breakdown: {video_id} is not in the latest top 10 or the owner's reference Shorts")
         return it, [t for t in top if t["id"] != video_id]
@@ -151,6 +180,7 @@ class BreakdownAgent(LLMAgent):
                now: datetime | None = None) -> dict:
         now = now or datetime.now(timezone.utc)
         root = ctx.settings.root
+        self.api_key = ctx.settings.youtube_api_key
         it, others = self.target(root, video_id)
         vid = it["id"]
         d = breakdowns_dir(root) / vid

@@ -903,7 +903,7 @@ def test_packager_writes_a_checked_package_with_credits(edited, db):
     assert "MoonHeart" in runner.calls[0]["prompt"] or "channel" in runner.calls[0]["prompt"]
     desc = p["description"]
     assert desc.startswith("Under the silver moon") and "#Shorts #Space #Earth" in desc
-    assert "Visuals: NASA SVS." in desc and "Music: original phonk made by MoonHeart." in desc and "AI voice" in desc
+    assert "Visuals: NASA SVS." in desc and "Music:" not in desc and "AI voice" in desc
     assert "Sources:" in desc and "science.nasa.gov/sun/facts" in desc
     up = p["upload"]
     assert up["status"] == {"privacyStatus": "private", "selfDeclaredMadeForKids": False, "containsSyntheticMedia": False,
@@ -1281,3 +1281,38 @@ def test_nasa_logos_are_skipped_and_commons_music_credits_dropped():
     c = fs.commons_parse(fs.COMMONS_FILE + "File:x.webm",
                          _commons_page("cc-by-4.0", "CC BY 4.0", 1920, 1080, "video/webm", artist="Video: ESO; Music: Zero Project"))
     assert c.credit == "Video: ESO" and "Music" not in c.credit_line()
+
+
+# ---------------------------------------------------------------- no-voice Shorts
+def _text_scene(n, a, b, text, beat="build", **kw):
+    s = scene(n, a, b, beat, "", on_screen_text=text, **kw)
+    s["delivery"] = {**s["delivery"], "emphasis": []}
+    return s
+
+
+def test_no_voice_short_tells_the_story_in_text(broken_down, db, monkeypatch):
+    import soundfile as sf
+    from ytp.team import narrator, remaker
+    settings, best = broken_down
+    monkeypatch.setattr(http, "check_url", lambda u, timeout=12: "ok")
+    good_scenes = [_text_scene(1, 0, 3.2, "You are moving right now 🚀", "hook"),
+                   _text_scene(2, 3.2, 9, "The Sun carries every planet around the galaxy", fact_ids=["f1"]),
+                   _text_scene(3, 9, 16, "Sunlight still takes about 8 minutes to reach the oceans", "payoff",
+                               fact_ids=["f1"])]
+    bad_scenes = [_text_scene(1, 0, 3.2, "You are moving right now through the whole galaxy", "hook"),
+                  {**scene(2, 3.2, 4.5, on_screen_text="The Sun carries every planet around the galaxy and more"),
+                   "fact_ids": ["f1"]},
+                  _text_scene(3, 4.5, 16, "", "payoff", fact_ids=["f1"])]
+    r = FakeRunner([remake_answer(best, scenes=bad_scenes), remake_answer(best, scenes=good_scenes)])
+    out = remaker.RemakerAgent(mode="animated", voice=False).run_on(Ctx(settings, db, r), now=NOW)
+    assert "NO VOICE" in r.calls[0]["prompt"]
+    fix = r.calls[1]["prompt"]
+    for words in ("hook: at most 6 words", "leave narration empty", "need", "every scene needs on_screen_text"):
+        assert words in fix, words
+    assert "the voice carries" not in fix and out["voice_over"] is False
+    v = narrator.Narrator().run_on(settings.root, None, video_id=best, now=NOW)      # no voice allowance used
+    d = narrator.production_dir(settings.root, best)
+    audio, sr = sf.read(d / "voice.wav")
+    assert v["provider"] == "none" and abs(len(audio) / sr - 16) < 0.01 and not audio.any()
+    assert [ln["text"] for ln in v["lines"]][0] == "You are moving right now 🚀"
+    assert v["lines"][1]["words"][0]["start_s"] >= 3.2 and v["lines"][1]["words"][-1]["end_s"] <= 9

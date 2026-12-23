@@ -29,6 +29,7 @@ from . import picker
 
 MIN_S, MAX_S = 12.0, 45.0
 WORDS_PER_S = 3.2
+READ_WORDS_PER_S = 2.5   # no-voice mode: on-screen words a viewer can read per second
 MENU_MIN = 4          # fewer usable clips than this: the topic cannot be made from footage
 MENU_USES = 2         # one clip for at most this many scenes
 MIN_CLIP_FIT = 6      # a scene must be written for its clip
@@ -56,10 +57,10 @@ class RemakerAgent(LLMAgent):
     tools = ["WebSearch", "WebFetch"]   # read-only: find and open a source for every fact; no shell, no files
     max_turns = 40
 
-    def __init__(self, mode: str = "footage"):
+    def __init__(self, mode: str = "footage", voice: bool = True):
         if mode not in ("footage", "animated"):
             raise ValueError(mode)
-        self.mode = mode
+        self.mode, self.voice = mode, voice
         self._menu: dict[str, dict] = {}
 
     def run_on(self, ctx: Ctx, video_id: str | None = None, force: bool = False,
@@ -90,11 +91,19 @@ class RemakerAgent(LLMAgent):
                                                                         enumerate(menu.values())]
         mode = ("MODE: footage. Every scene shows one clip from footage_menu: write the story those clips can show."
                 if self.mode == "footage" else "MODE: animated. Every visual is animated or generated.")
+        if not self.voice:
+            mode += ("\nNO VOICE: this Short has no narrator. Leave every `narration` empty and every "
+                     "`delivery.emphasis` empty. The on-screen text tells the whole story over the music: every scene "
+                     f"has `on_screen_text`, one short sentence (at most 14 words) that a viewer reads in time: the "
+                     f"scene lasts at least words / {READ_WORDS_PER_S:g} + 0.8 seconds. Hook text: at most 6 words (the hook lasts at most 3.5 s). "
+                     "The text is the script, so it carries the wonder, the facts (with fact_ids) and the payoff, "
+                     "and the last text is a complete sentence. Use one emoji now and then, not in every line.")
         prompt = "\n\n".join([SAFETY, "YOUR BRIEF:\n" + brief, mode,
                               "TASK INPUT:\n" + json.dumps(task, ensure_ascii=False, indent=1),
                               self.output_contract()])
         out, _, _ = self.ask(ctx, prompt, RemakeOutput, self.check_remake, images=images)
         result = {"at": now.strftime("%Y-%m-%dT%H:%M:%SZ"), "seconds": out.scenes[-1].end_s, "mode": self.mode,
+                  "voice_over": self.voice,
                   "original": b["video"], **out.model_dump(mode="json", exclude={"self_check"})}
         if self.mode == "footage":
             result["footage_queries"] = queries
@@ -186,6 +195,8 @@ class RemakerAgent(LLMAgent):
         h = sc[0]
         if h.beat != "hook" or h.end_s - h.start_s > 3.5 or not h.on_screen_text.strip():
             problems.append("scene 1 must be the hook: at most 3.5 s, with on-screen text")
+        if not self.voice:
+            problems += self._check_text_only(sc)
         spoken = 0
         for s in sc:
             dur = s.end_s - s.start_s
@@ -194,6 +205,8 @@ class RemakerAgent(LLMAgent):
                 continue
             n = len(_words(s.narration))
             spoken += n
+            if not self.voice:
+                continue
             if n > WORDS_PER_S * dur + 1:
                 problems.append(f"scene {s.n}: {n} words cannot be said well in {dur:g} s "
                                 f"(max about {int(WORDS_PER_S * dur)}); shorten the line or lengthen the scene")
@@ -203,13 +216,14 @@ class RemakerAgent(LLMAgent):
                 problems.append(f"scene {s.n}: emphasis words {missing} are not in its narration")
             if len(s.on_screen_text.split()) > 6:
                 problems.append(f"scene {s.n}: on-screen text must be at most 6 words")
-        last = sc[-1].narration.strip() or next((s.narration.strip() for s in reversed(sc) if s.narration.strip()), "")
+        said = [(s.narration if self.voice else s.on_screen_text).strip() for s in sc]
+        last = next((x for x in reversed(said) if x), "")
         if last and (re.search(r"(\.\.\.|…|,|-|—|:)$", last)
                      or _words(last)[-1:] in (["while"], ["and"], ["because"], ["but"], ["so"], ["as"], ["when"],
                                               ["until"], ["or"], ["then"], ["the"], ["a"], ["that"], ["which"])):
             problems.append(f"the last line '{last}' is unfinished; it sounds like the video cut the voice off. "
                             "End on a complete sentence: a payoff or a question")
-        if total and spoken < 0.8 * total:
+        if self.voice and total and spoken < 0.8 * total:
             problems.append(f"only {spoken} spoken words in {total:g} s; the voice carries these Shorts, write more")
         ids = [f.id for f in out.facts]
         if len(set(ids)) != len(ids):
@@ -255,6 +269,28 @@ class RemakerAgent(LLMAgent):
         out.scenes = sc
         return out
 
+
+    @staticmethod
+    def _check_text_only(sc) -> list[str]:
+        problems = []
+        for s in sc:
+            if s.narration.strip():
+                problems.append(f"scene {s.n}: this Short has no voice; leave narration empty")
+            if s.delivery.emphasis:
+                problems.append(f"scene {s.n}: no voice, so delivery.emphasis must be empty")
+            words = len(_words(s.on_screen_text))
+            if not words:
+                problems.append(f"scene {s.n}: with no voice every scene needs on_screen_text")
+                continue
+            need = words / READ_WORDS_PER_S + 0.8
+            if s.end_s - s.start_s + 0.05 < need:
+                problems.append(f"scene {s.n}: {words} words need {need:.1f} s to read; the scene is "
+                                f"{s.end_s - s.start_s:g} s. Shorten the text or lengthen the scene")
+            if words > 14:
+                problems.append(f"scene {s.n}: at most 14 words on screen")
+        if sc and len(_words(sc[0].on_screen_text)) > 6:
+            problems.append("scene 1 is the hook: at most 6 words on screen")
+        return problems
 
     def _check_clips(self, sc) -> list[str]:
         problems, uses = [], {}

@@ -181,6 +181,8 @@ class Narrator:
         d = production_dir(root, vid)
         if not force and (d / "voice.json").exists():
             return json.loads((d / "voice.json").read_text(encoding="utf-8"))
+        if r.get("voice_over") is False:
+            return self.silent(d, r, now)
         ros = roster(root)
         by_id = {v["id"]: v for v in ros["voices"]}
         mood = r["voice"]["overall_emotion"]
@@ -296,6 +298,31 @@ class Narrator:
         result = {"at": now.strftime("%Y-%m-%dT%H:%M:%SZ"), "based_on": vid, "title": r["title"], **used,
                   "mood": mood, "words_heard": None if used_share is None else round(used_share, 3), "seconds": total, "planned_seconds": r["seconds"], "scenes": scenes,
                   "lines": words, "notes": notes, "audio": "voice.wav"}
+        atomic_write(d / "voice.json", json.dumps(result, indent=2, ensure_ascii=False))
+        return result
+
+    @staticmethod
+    def silent(d: Path, r: dict, now: datetime) -> dict:
+        """No-voice Short: a silent track as long as the script, and the on-screen text timed scene by scene (the
+        Editor shows it as captions and the Reviewer checks it like speech). Uses no voice allowance."""
+        scenes, lines = [], []
+        for s in r["scenes"]:
+            a, b = float(s["start_s"]), float(s["end_s"])
+            scenes.append({"n": s["n"], "start_s": round(a, 2), "end_s": round(b, 2)})
+            text = s["on_screen_text"].strip()
+            if text:
+                lines.append({"scene": s["n"], "text": text, "start_s": round(a + 0.1, 2), "end_s": round(b - 0.25, 2),
+                              "words": word_times(text, a + 0.1, b - 0.25)})
+        total = round(float(r["scenes"][-1]["end_s"]), 2)
+        if total > MAX_TOTAL_S:
+            raise AgentFailed(f"narrator: the Short is {total:g} s; at most {MAX_TOTAL_S:g} s")
+        d.mkdir(parents=True, exist_ok=True)
+        write_wav(d / "voice.wav", np.zeros(int(total * SR), np.float32))
+        result = {"at": now.strftime("%Y-%m-%dT%H:%M:%SZ"), "based_on": r["based_on"], "title": r["title"],
+                  "provider": "none", "voice": None, "voice_name": "no voice (on-screen text only)", "model": None,
+                  "persona": None, "split": "script timing", "mood": r["voice"]["overall_emotion"],
+                  "words_heard": None, "seconds": total, "planned_seconds": r["seconds"], "scenes": scenes,
+                  "lines": lines, "notes": ["no voice: the on-screen text tells the story"], "audio": "voice.wav"}
         atomic_write(d / "voice.json", json.dumps(result, indent=2, ensure_ascii=False))
         return result
 

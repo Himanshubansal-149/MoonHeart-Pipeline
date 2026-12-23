@@ -516,7 +516,8 @@ class RemakeScene(Strict):
     beat: Literal["hook", "setup", "build", "turn", "payoff", "loop", "outro"]
     narration: str = Field(default="", max_length=260, description="spoken English; empty for a silent beat")
     delivery: Delivery
-    on_screen_text: str = Field(default="", max_length=60)
+    on_screen_text: str = Field(default="", max_length=140,
+                                description="voice mode: 1-5 words; no-voice mode: the sentence that tells the story")
     visual: str = Field(min_length=15, max_length=400, description="what we see: the footage clip, or the animation")
     image_prompt: str = Field(default="", max_length=600,
                               description="animated mode only: prompt for an image/animation generator, 9:16")

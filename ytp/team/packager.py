@@ -167,11 +167,13 @@ class Packager(LLMAgent):
     # ---------------------------------------------------------------- the description (code)
     @staticmethod
     def describe(out: PackageOutput, r: dict, f: dict, e: dict) -> str:
+        """The song is added in the YouTube app at upload, and YouTube labels it itself: no music line here."""
         credit = f.get("description_credit") or e.get("credits") or ""
         if not credit:
             raise AgentFailed("packager: the footage credit is missing; run the Footage scout again")
-        parts = [out.opening.strip(), "", " ".join(out.hashtags), "", credit,
-                 "Music: original phonk made by MoonHeart.", "Narration: AI voice."]
+        parts = [out.opening.strip(), "", " ".join(out.hashtags), "", credit]
+        if r.get("voice_over") is not False:
+            parts.append("Narration: AI voice.")
         if r.get("facts"):
             parts += ["", "Sources:"] + [f"• {x['source_name']}: {x['source_url']}" for x in r["facts"]]
         text = "\n".join(parts).strip()

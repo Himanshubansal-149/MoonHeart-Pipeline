@@ -377,11 +377,12 @@ def cmd_remaker(a):
     from .agents.base import Ctx
     from .team.remaker import RemakerAgent, remakes_dir
     s, db = _ctx()
-    r = RemakerAgent().run_on(Ctx(s, db, _runner(s)), video_id=a.id, force=a.again)
+    r = RemakerAgent(voice=not a.no_voice).run_on(Ctx(s, db, _runner(s)), video_id=a.id, force=a.again)
     print(f"our Short: {r['title']}  ({r['seconds']:g} s, {len(r['scenes'])} scenes, {len(r['facts'])} sourced facts)")
     print(f"  {r['logline']}")
     for sc in r["scenes"]:
-        print(f"  {sc['n']:>2}. {sc['start_s']:>4g}-{sc['end_s']:<4g}s [{sc['delivery']['emotion']}] {sc['narration']}")
+        print(f"  {sc['n']:>2}. {sc['start_s']:>4g}-{sc['end_s']:<4g}s [{sc['delivery']['emotion']}] "
+              f"{sc['narration'] or '(on screen) ' + sc['on_screen_text']}")
     print(f"  script: {remakes_dir(s.root) / r['based_on'] / 'script.md'}")
 
 
@@ -645,6 +646,7 @@ def main(argv=None):
     rm = sub.add_parser("remaker", help="Remaker: write our own better Short from the latest breakdown")
     rm.add_argument("--id", help="remake another broken-down video instead of the latest")
     rm.add_argument("--again", action="store_true", help="write it again even if it exists")
+    rm.add_argument("--no-voice", action="store_true", help="no narrator: the on-screen text tells the story")
     rm.set_defaults(f=cmd_remaker)
     nr = sub.add_parser("narrator", help="Narrator: record our Short's voice-over with the approved voices")
     nr.add_argument("--id", help="voice another remade video instead of the latest")
