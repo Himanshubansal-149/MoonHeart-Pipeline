@@ -1,0 +1,22 @@
+{
+ "at": "2026-12-26T17:43:45Z",
+ "ok": true,
+ "quota_used": 588,
+ "new_videos_seen": 272,
+ "kept": 73,
+ "dropped": {
+  "excluded": 14,
+  "not about the niche": 185
+ },
+ "errors": [],
+ "tracked": 1694,
+ "shorts": 1242,
+ "watched_channels": 49,
+ "searches": [
+  "pulsar",
+  "अंतरिक्ष के रहस्य",
+  "ब्रह्मांड",
+  "ब्लैक होल",
+  "how big is the universe"
+ ]
+}
