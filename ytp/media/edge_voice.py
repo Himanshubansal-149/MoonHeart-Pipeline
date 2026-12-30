@@ -37,14 +37,14 @@ def prosody(emotion: str, pace: str, base_rate: int = 0, base_pitch: int = 0) ->
 
 async def _save(text: str, voice: str, path: Path, **pros) -> None:
     import edge_tts
-    for attempt in range(3):          # the free service sometimes drops a request; try again
+    for attempt in range(6):          # the free service sometimes drops or truncates a request; try again
         try:
             await edge_tts.Communicate(text, voice, **pros).save(str(path))
             return
-        except edge_tts.exceptions.EdgeTTSException:
-            if attempt == 2:
+        except Exception:
+            if attempt == 5:
                 raise
-            await asyncio.sleep(2 * (attempt + 1))
+            await asyncio.sleep(3 * (attempt + 1))
 
 
 def _decode(mp3: Path) -> np.ndarray:
