@@ -1,0 +1,22 @@
+{
+ "at": "2027-01-02T16:21:34Z",
+ "ok": true,
+ "quota_used": 608,
+ "new_videos_seen": 279,
+ "kept": 58,
+ "dropped": {
+  "excluded": 12,
+  "not about the niche": 209
+ },
+ "errors": [],
+ "tracked": 2607,
+ "shorts": 1963,
+ "watched_channels": 49,
+ "searches": [
+  "neutron star",
+  "solar system facts",
+  "planet size comparison",
+  "space mysteries",
+  "black holes explained"
+ ]
+}
